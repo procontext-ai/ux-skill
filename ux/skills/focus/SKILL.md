@@ -1,0 +1,140 @@
+---
+name: focus
+description: Show, set or clear the user and task focus of the current git branch - which user profiles, tasks and task objects from ux.md the work on this branch serves, or that it is backend work users don't experience - and the role the UX skill takes (note taker, advisor or coach). Use when the user asks what the current focus is, names the profile or task they are working for, says the branch is backend work, wants the skill to ask more or less, or when user-facing work starts on a branch without a focus.
+argument-hint: "[UP-n TK-n TO-n ... | backend | confirm | clear | scope | extend IDs | mode [note-taker|advisor|coach|team] | obligations]"
+allowed-tools:
+  - Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/ux-focus.mjs" status)
+  - Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/ux-focus.mjs" set *)
+  - Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/ux-focus.mjs" confirm)
+  - Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/ux-focus.mjs" clear)
+  - Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/ux-focus.mjs" scope)
+  - Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/ux-focus.mjs" extend *)
+  - Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/ux-focus.mjs" mode*)
+  - Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/ux-focus.mjs" obligations)
+  - Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/ux-focus.mjs" decline *)
+  - Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/ux-focus.mjs" signal *)
+  - Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/ux-focus.mjs" reflect)
+---
+
+# Focus Command
+
+The focus says which user profiles, tasks and task objects the work on the current branch is for. It is personal working state: it is stored per branch outside the repository (in `~/.claude/projects/<project>/ux-focus.json`), never in ux.md, and is never committed.
+
+All reading and writing goes through the script. Run it with the Bash tool, exactly as written and without a `cd` in front, so it runs without a permission prompt:
+
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/scripts/ux-focus.mjs" status        # focus, or candidates when not set
+node "${CLAUDE_PLUGIN_ROOT}/scripts/ux-focus.mjs" set UP-10 TK-12 TO-7
+node "${CLAUDE_PLUGIN_ROOT}/scripts/ux-focus.mjs" set UP-10 TK-12 --inferred   # the skill's assumption
+node "${CLAUDE_PLUGIN_ROOT}/scripts/ux-focus.mjs" set UP-10 TK-12 --unprompted # the user named it unasked
+node "${CLAUDE_PLUGIN_ROOT}/scripts/ux-focus.mjs" set backend
+node "${CLAUDE_PLUGIN_ROOT}/scripts/ux-focus.mjs" confirm       # the user confirms an inferred focus
+node "${CLAUDE_PLUGIN_ROOT}/scripts/ux-focus.mjs" clear
+node "${CLAUDE_PLUGIN_ROOT}/scripts/ux-focus.mjs" scope         # what the branch serves beyond its focus, and gaps
+node "${CLAUDE_PLUGIN_ROOT}/scripts/ux-focus.mjs" extend TK-3 TO-2   # take scope items into the focus
+node "${CLAUDE_PLUGIN_ROOT}/scripts/ux-focus.mjs" mode          # the role, or: mode note-taker | advisor | coach | team
+node "${CLAUDE_PLUGIN_ROOT}/scripts/ux-focus.mjs" obligations   # open and declined obligations of the branch
+node "${CLAUDE_PLUGIN_ROOT}/scripts/ux-focus.mjs" decline focus "<reason in the user's words>"
+node "${CLAUDE_PLUGIN_ROOT}/scripts/ux-focus.mjs" signal asked-why   # or new-to-area
+node "${CLAUDE_PLUGIN_ROOT}/scripts/ux-focus.mjs" reflect       # at a moment of reflection
+```
+
+## Instructions
+
+### Without an argument: show the focus
+
+Run `status` and report it in one or two lines. When the focus is set, add what it brings into the work: the task's linked briefs and requirements set, open pain points and open questions for it. When it is not set, show the candidates and ask the user to pick one, name another profile or task, or mark the branch as backend.
+
+### With IDs: set the focus
+
+- Accept profiles (UP), tasks (TK) and task objects (TO); a task alone is fine
+- If the user names a profile or task in words, map it to ux.md IDs and confirm the mapping
+- If it is not in ux.md yet, look for close matches and offer to reuse one; otherwise offer to add it first (same rules as the ux-inventory skill: next free ID, evidence `user`), then set the focus
+- After setting a focus on a task without a brief or requirements set, offer research once when PCA is configured (see "Offering research" in the ux-inventory skill)
+- When only a task is given, suggest the profiles that perform it (`by:` in ux.md) and let the user choose; don't add them silently
+
+### `backend`: no user focus
+
+Mark the branch as work users don't experience. From then on, don't ask about the focus on this branch.
+
+### `confirm`
+
+The user confirms a focus the skill inferred. Setting another focus instead corrects it; both are remembered as signals for role reflection.
+
+### `clear`
+
+Forget the focus of the current branch, for example when the branch changes direction.
+
+### `mode`: the role of the skill
+
+Without a role, report the current one in one line, with where it comes from (personal choice, team default or default). With a role, set it: it is the user's personal choice and holds in all their projects; `team` goes back to the team default. Explain the three roles in one line each when the user asks or seems unsure:
+
+- **note taker** - takes the notes for you: infers the focus and other context, marks it as an assumption, and asks only when it can't infer; you confirm at the PR
+- **advisor** (default) - an expert on standby: stays in the background, speaks up when something needs your decision, answers whenever you ask
+- **coach** - coaches actively: asks, explains why it matters and how to do it, and steps back once you have the habit
+
+The role changes how much initiative the skill takes, never what it makes sure is captured.
+
+### `scope`: what the branch actually serves
+
+The focus says what the branch is meant to serve; the scope is what it serves: the items outside the focus that the work points to - changed files ux.md cites as their evidence, words in the branch name or commits, items added to ux.md since the focus was set. Report the listing as it comes: each item with how it got there and the profiles it reaches beyond the focus, then the gaps (new files in places ux.md covers that no item cites), then the warning when the scope is above the limit.
+
+Everything comes from one score, the affinity of each ux.md item to the branch. The same score decides what goes into the context at session start and for each request, so the scope, the context and the coverage never disagree.
+
+### `extend`
+
+Take scope items into the focus, when the user says the branch serves them too.
+
+### `obligations`
+
+List what still has to be captured on this branch and what the user declined, with the reason.
+
+## Getting the focus, by role
+
+The session-start context shows the focus of the current branch, or its candidates, and the role. The user may have set it since, in a focus pane or with this command, so run `status` before acting. When the focus is not set and the user asks for the first time for work that users experience (see "Before designing or building" in the ux-inventory skill):
+
+- **note taker**: infer it from the candidates and store it as an assumption (`set ... --inferred`); say in one line what you assumed, without asking. Ask only when there is no candidate, and never infer backend
+- **advisor**: ask once
+- **coach**: ask once, and add one sentence on why: a focus names who the work is for and which task it serves, so design and wording can be checked against that task. Leave the sentence out once the status says the person names the focus by themselves
+
+The question:
+
+> This branch has no UX focus yet. It looks like **TK-12 Export results as CSV** for **UP-4**. Is that who and what this work is for, or is it backend work?
+
+Use the AskUserQuestion tool when it is available, with the top candidates, "Backend - no user focus", "Not now" and room for another answer. Then set the focus and continue with the request. Never ask for refactoring, infrastructure, tests or dependencies.
+
+When the user names the focus without being asked, set it with `--unprompted`: it shows that the habit is there.
+
+## Open obligations
+
+A skipped question doesn't disappear: a branch with commits but no focus, or with an inferred focus nobody confirmed, has an open obligation. After each commit, a hook hands you what is open, worded for the role; follow it. It raises each obligation in visibility, not frequency: first a question, then one line, then silence until the PR description.
+
+- "Not now" or no answer: the obligation stays open; don't ask again in this turn
+- The user declines with a reason ("it's a spike", "will decide later"): record it with `decline focus "<reason>"`. Declining is a valid answer
+- **PR description**: when you draft one on a branch that isn't backend, run `obligations` and name every open or declined obligation in a short "UX" note for the reviewer, such as "UX focus: not set" or "UX focus: assumed TK-12 for UP-4, not confirmed". Never leave a gap out silently
+
+## The branch scope at a commit
+
+After each commit the hook also hands you what entered the scope, worded for the role. Each item and gap comes only once:
+
+- **Entered the scope**: the note taker records it for the PR description; the advisor names it in one line and offers to extend the focus (`extend`); the coach adds why it matters
+- **Reaches users beyond the focus**: say it in one line, in every role - this is the floor
+- **Gaps**: new files no ux.md item cites. If they bring something users experience, fill the gap as the role says: the note taker drafts the item as an assumption and offers it at the PR, the advisor offers once to add it, the coach explains why it belongs in the inventory (adding follows the ux-inventory skill)
+- **Above the limit**: say so once and suggest splitting the items outside the focus into their own branch or PR, with the listing
+
+When you draft a PR description on a branch with a focus, run `scope` and put the listing in a short "UX" section: focus, scope items, reach beyond the focus, gaps - together with the open and declined obligations.
+
+## Role reflection
+
+A role is chosen, but whether it fits shows in the work. At a moment of reflection - when you draft a PR description, or the branch looks finished - run `reflect`. If it suggests another role, offer it once, in one line, with its reason, as a choice ("Switch to note taker" / "Stay advisor"); on yes, run `mode <role>`. Never switch by yourself, and don't offer again on the same branch.
+
+Feed the reflection when you notice the signals:
+- the user asks why a UX step matters: `signal asked-why`
+- the user works on profiles or tasks they say are new to them: `signal new-to-area`
+
+## Working with a focus
+
+When the focus is set, it is the default context for every user-facing request on the branch:
+- Read the focused items in ux.md and their linked briefs and requirements set before designing or building
+- If a request clearly serves another profile or task, say so in one line and offer to change or extend the focus
+- Name the focus when you start user-facing work: "Working on TK-12 Export results as CSV for UP-4"

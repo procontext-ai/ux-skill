@@ -1,0 +1,39 @@
+{
+  "description": "Takes the team's latest inventory changes, then injects the project's ux.md index as design environment at session start; after a git commit, hands the UX skill what is still open on the branch, worded for its role (silent in projects without ux.md)",
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/ux-context.mjs\"",
+            "timeout": 20
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/ux-prompt.mjs\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/ux-cutpoint.mjs\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}
