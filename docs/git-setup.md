@@ -179,7 +179,7 @@ When a team started with [setup 2](#2-uxmd-in-the-product-repository) and wants 
 |---|---|
 | The session start shows nothing about UX | No ux.md in this folder, or the plugin isn't installed or enabled: `/plugin` in a session shows it. After installing, start a new session |
 | Hooks fail, "node is not recognized" | Node.js is missing or not on the PATH; install it and restart the terminal and Claude Code |
-| On Windows, push or clone fails with an SSL or certificate error | Git doesn't use the Windows certificate store: `git config --global http.sslBackend schannel` (the skill's own sync already does this) |
+| On Windows, `claude plugin marketplace add`, a clone or a push fails with "SSL peer certificate or SSH remote key was not OK" or "Could not read from remote repository" | Git doesn't use the Windows certificate store: `git config --global http.sslBackend schannel`, then try again (the skill's own sync already does this) |
 | The clone of the inventory is offered in every session | The clone failed - usually missing access to the inventory repository; check it on GitHub, then accept the offer again |
 | ux.md shows up as a change in the product repository although it has its own repository | `/ux/` is missing from `.gitignore` (step 3.3) |
 | The plugin is outdated | `claude plugin marketplace update procontext`, then a new session |

@@ -1,6 +1,6 @@
 {
   "name": "ux",
-  "version": "0.14.0",
+  "version": "0.14.1",
   "description": "ux.md for Claude Code - keeps your team's shared understanding of the context of use in a ux.md next to the code, and adds the relevant user context and requirements to every coding session: by the focus of each branch, by affinity to the work and to each request, with a branch scope monitor and coverage estimate. Optional research handoff to Product Context Analyzer.",
   "author": {
     "name": "ProContext Inc."
