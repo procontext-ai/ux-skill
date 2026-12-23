@@ -40,6 +40,19 @@ The role sets how much initiative the skill takes, never what it makes sure is c
 
 Choose for good with `/ux:focus mode note-taker | advisor | coach`; your choice holds in all projects (`~/.claude/ux-engagement.json`). A team sets its default in `.claude/ux.json` (`"engagement": "advisor"`); `/ux:focus mode team` follows it again.
 
+### What asks for your approval
+
+The skill never changes your permission settings and approves nothing by itself.
+
+- **Your answers to its questions** (role, user, task) need no approval: a `PostToolUse` hook on the question dialog (`scripts/ux-answer.mjs`) saves them in the skill's own notes under `~/.claude`, never in your project
+- **ux.md and ux-research/** are team documents, so Claude Code asks before each change, like for any file. To allow these changes without asking, add this to `.claude/settings.local.json` (only for you) in your project; if the inventory has a folder of its own, put it in front, such as `/ux/ux.md`:
+
+  ```json
+  { "permissions": { "allow": ["Edit(/ux.md)", "Edit(/ux-research/**)"] } }
+  ```
+
+- **Code, commits and everything else** follow your settings as before
+
 ## Global context and footprint
 
 Every session gets the **global layer** - the `## Overview` of ux.md, and the UX objectives, context-of-use items and goals that link to no profile or task - plus the branch-specific selection. Both share one budget (`"budget": { "session": 2500, "request": 600, "globalShare": 0.25 }` in `.claude/ux.json`); what one leaves unused, the other may use. Each injection states its size, every injection is logged locally (`~/.claude/projects/<project>/ux-context-log.jsonl`, 90 days), and `/ux:dashboard` shows the footprint over time, global vs branch-specific, with one observation.

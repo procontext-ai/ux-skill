@@ -27,6 +27,7 @@
 //                                         (reads the hook's JSON on stdin)
 //   node ux-focus.mjs log start ...       record what a session start added (--global, --branch, --frame, --ids)
 //   node ux-focus.mjs choose users|tasks  the questions to get started: whom the work is for, then the tasks of <UP>
+//   node ux-focus.mjs answer              save the answers to the skill's own questions (reads the dialog hook's JSON on stdin)
 //   node ux-focus.mjs scope | extend      what the branch reaches beyond its focus; extend the focus with it
 //   node ux-focus.mjs research [on|off]   research with PCA for this person: show, switch off or on
 //   node ux-focus.mjs sections            JSON: the skill's sections and the team's own sections of ux.md, for /ux:start
@@ -601,6 +602,8 @@ function promptText(prompt, already) {
 // question, so each line names its condition; what it raises, it raises once per topic and session, until it is answered.
 const FOCUS_REMINDERS = 2;
 const INTRO_REMINDERS = 3;
+// The dialog's answer is saved by the hook (ux-answer.mjs); the command is for an answer the hook didn't see
+const SAVED = 'The answer in the dialog is saved by itself, and the result says how to go on: run no command for it. Only when the result doesn\'t say so, or the answer comes as plain text:';
 // The introduction: who is speaking, and in which role it should work in this session. Not for a person who chose a role
 // for good, and not again once the role is answered; until then a technical session never sees it.
 function introduction(already) {
@@ -613,11 +616,11 @@ function introduction(already) {
     text: [
       '- First, unless you did so in this conversation: ask for the role of the UX skill, before anything else. The person may not know that the skill exists, and sees only the dialog, not text written before it: so the question itself introduces the skill. Ask this question alone, with AskUserQuestion when available, header "UX skill", in these words:',
       '  "This project has a UX skill installed. It helps you keep your users and their tasks in focus while you plan and build. Which role should it take in this session, if any?"',
-      `  - "Advisor${r.role === 'advisor' ? ' (Recommended)' : ''}" - Says who the work is for and what matters for the design, and asks when something is unclear → ${script} mode advisor --session ${session}`,
-      `  - "Coach${r.role === 'coach' ? ' (Recommended)' : ''}" - Like the advisor, and explains why it matters → ${script} mode coach --session ${session}`,
-      `  - "Note taker${r.role === 'note-taker' ? ' (Recommended)' : ''}" - Notes who the work is for, without asking questions → ${script} mode note-taker --session ${session}`,
-      `  - "None" - The skill stays silent in this session → ${script} mode off --session ${session}`,
-      `  The command returns how to go on. If the question is skipped, go on as ${ROLE_NAMES[r.role]}. Then ask for user and task, if they are open (below).`,
+      `  - "Advisor${r.role === 'advisor' ? ' (Recommended)' : ''}" - Says who the work is for and what matters for the design, and asks when something is unclear`,
+      `  - "Coach${r.role === 'coach' ? ' (Recommended)' : ''}" - Like the advisor, and explains why it matters`,
+      `  - "Note taker${r.role === 'note-taker' ? ' (Recommended)' : ''}" - Notes who the work is for, without asking questions`,
+      `  - "None" - The skill stays silent in this session`,
+      `  ${SAVED} ${script} mode <advisor|coach|note-taker|off> --session ${session}\n  If the question is skipped, go on as ${ROLE_NAMES[r.role]}. Then ask for user and task, if they are open (below).`,
     ].join('\n'),
   };
 }
@@ -658,11 +661,13 @@ function userQuestion(hints, prompt = '') {
   // Named in the request, then performing the likely tasks (the first counts most), then the profiles with most tasks
   const points = (up) => (named.get(up) ?? 0) * 4 + hints.reduce((sum, t, i) => sum + (performers(t).includes(up) ? 6 / (i + 1) : 0), 0) + Math.min(tasksOf(up).length, 10) / 10;
   const users = [...items.keys()].filter((id) => id.startsWith('UP-')).sort((a, b) => points(b) - points(a)).slice(0, LIST - 1);
-  const hint = hints.length ? ` --hint ${hints.slice(0, 3).join(',')}` : '';
+  // The list of tasks follows the answer, when the request is no longer at hand
+  updateObligations((s) => ({ ...s, likely: hints.slice(0, 3) }));
   return [
     '  "To get started, let\'s set the user and the task. Who is this work for?"',
-    ...users.map((id) => `  - "${items.get(id).name}" - ${(items.get(id).desc || 'user profile in ux.md').slice(0, 110)} → ${self()} choose tasks ${id}${hint}`),
-    `  - "No users, technical work" - The skill stays silent on this branch → ${self()} set backend`,
+    ...users.map((id) => `  - "${items.get(id).name}" - ${(items.get(id).desc || 'user profile in ux.md').slice(0, 110)}`),
+    `  - "No users, technical work" - The skill stays silent on this branch`,
+    `  ${SAVED} ${self()} choose tasks <ID> (${users.map((id) => `${id} ${items.get(id).name}`).join(', ')}), or: set backend`,
     '  The free answer names another or a new user: look for a close match in ux.md first, otherwise offer to add it (ux-inventory skill), then run "choose tasks" with its ID.',
   ].join('\n');
 }
@@ -674,7 +679,8 @@ function taskQuestion(up, hints) {
   for (const id of [...hints, ...[...items.keys()].filter((k) => k.startsWith('TK-'))]) if (list.length < 2 && items.has(id) && !list.includes(id)) list.push(id);
   return [
     `  "What does the ${items.get(up).name} want to do?"`,
-    ...list.map((id) => `  - "${items.get(id).name}" - ${(items.get(id).desc || 'task in ux.md').slice(0, 110)} → ${self()} set ${up} ${id}`),
+    ...list.map((id) => `  - "${items.get(id).name}" - ${(items.get(id).desc || 'task in ux.md').slice(0, 110)}`),
+    `  ${SAVED} ${self()} set ${up} <ID> (${list.map((id) => `${id} ${items.get(id).name}`).join(', ')})`,
     '  The free answer names another or a new task: look for a close match in ux.md first, otherwise offer to add it (ux-inventory skill), then set it together with the user.',
   ].join('\n');
 }
@@ -685,9 +691,10 @@ function changeQuestion(id) {
   const names = now.map((n) => items.get(n).name).join('", "');
   return [
     '  "Which task is this request about?"',
-    `  - "${items.get(id).name}" - ${(items.get(id).desc || 'task in ux.md').slice(0, 110)} → ${self()} set ${[...users, id].join(' ')}`,
-    ...(now.length ? [`  - "${now.length > 1 ? 'The tasks so far' : items.get(now[0]).name}" - As set for this branch${now.length > 1 ? `: "${names}"` : ''} → ${self()} keep ${id}`] : []),
-    `  - "${now.length > 1 ? 'All of them' : 'Both'}" - This branch serves ${now.length > 1 ? 'all of them' : 'both'} → ${self()} extend ${id}`,
+    `  - "${items.get(id).name}" - ${(items.get(id).desc || 'task in ux.md').slice(0, 110)}`,
+    ...(now.length ? [`  - "${now.length > 1 ? 'The tasks so far' : items.get(now[0]).name}" - As set for this branch${now.length > 1 ? `: "${names}"` : ''}`] : []),
+    `  - "${now.length > 1 ? 'All of them' : 'Both'}" - This branch serves ${now.length > 1 ? 'all of them' : 'both'}`,
+    `  ${SAVED} ${self()} followed by: set ${[...users, id].join(' ')} (the new task) | keep ${id} (as it is) | extend ${id} (both)`,
   ].join('\n');
 }
 const ask = () => `with AskUserQuestion when available, header "${speaker(role().role)}", in these words, names without IDs, the first choice marked "(Recommended)" only if it clearly fits the request`;
@@ -715,7 +722,7 @@ function planningText(prompt, already, hasItems) {
     lines.push(
       current === 'note-taker'
         ? `- User and task aren't set for this branch${focus ? ' completely' : ''}: infer them now, before planning, and store them as an assumption (${self()} set <IDs> --inferred). Say in the block below what you assumed.`
-        : `- User and task aren't set for this branch${focus ? ' completely' : ''}. After the role is clear and before planning, unless you did so in this conversation, ask ${ask()}; the command of the answer returns the list of tasks to ask next. If a question is skipped, go on with your best assumption and say so.\n${userQuestion(likely, prompt)}`,
+        : `- User and task aren't set for this branch${focus ? ' completely' : ''}. After the role is clear and before planning, unless you did so in this conversation, ask ${ask()}; the answer brings the list of tasks to ask next. If a question is skipped, go on with your best assumption and say so.\n${userQuestion(likely, prompt)}`,
     );
     ids.push(`p:focus${asked + 1}`);
     if (other) ids.push(`p:${topic.id}`);
@@ -1112,6 +1119,59 @@ switch (mode) {
     console.log(`UX focus on branch ${branch}: ${describe(data[branch])}`);
     break;
   }
+  case 'answer': {
+    // The dialog's answers to the skill's own questions, recognized by their wording: each is saved like its command would
+    let input = {};
+    try { input = JSON.parse(fs.readFileSync(0, 'utf8').replace(/^﻿/, '') || '{}'); } catch {}
+    const sid = input.session_id;
+    const answers = input.tool_response?.answers ?? input.tool_input?.answers ?? {};
+    const plain = (s) => String(s ?? '').replace(/\s*\(recommended\)\s*$/i, '').trim().toLowerCase();
+    const named = (kind, name) => [...items.values()].find((it) => it.id.startsWith(kind) && plain(it.name) === plain(name))?.id;
+    const run = (...a) => {
+      try {
+        return execFileSync(process.execPath, [process.argv[1], ...a, '--project', dir, ...(sid && !a.includes('--session') ? ['--session', sid] : [])], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+      } catch { return ''; }
+    };
+    const saved = 'Saved, no command needed. Confirm it in half a sentence at most, without IDs, and go on with the request.';
+    const open = (what) => `Nothing is saved yet: "${what}" is none of the choices. Look for a close match in ux.md, otherwise offer to add it (ux-inventory skill); then go on with its ID.`;
+    const out = [];
+    for (const q of input.tool_input?.questions ?? []) {
+      const answer = answers[q.question];
+      if (!answer || typeof answer !== 'string') continue;
+      const a = plain(answer);
+      const task = /^what does the (.+) want to do\?$/i.exec(q.question.trim());
+      if (/which role should it take in this session/i.test(q.question)) {
+        const wanted = { advisor: 'advisor', coach: 'coach', 'note taker': 'note-taker', none: 'off' }[a.replace(/^ux /, '')];
+        if (wanted && input.session_id) out.push(run('mode', wanted, '--session', input.session_id));
+      } else if (/who is this work for\?$/i.test(q.question.trim())) {
+        const up = named('UP-', a);
+        const hints = (readJson(obligationsFile)[branch]?.likely ?? []).join(',');
+        if (a === 'no users, technical work') out.push(run('set', 'backend') && `The branch is set as technical work: the UX skill stays silent on it. ${saved}`);
+        else if (up) out.push(run('choose', 'tasks', up, ...(hints ? ['--hint', hints] : [])));
+        else out.push(open(answer));
+      } else if (task) {
+        const up = named('UP-', task[1]);
+        const tk = named('TK-', a);
+        if (up && tk) out.push(run('set', up, tk) && `User and task are set for this branch. ${saved}`);
+        else out.push(open(answer) + (up ? ` Set it together with the user (${up}).` : ''));
+      } else if (/^which task is this request about\?$/i.test(q.question.trim())) {
+        // The new task is the choice the branch doesn't have yet
+        const current = new Set(readStore()[branch]?.ids ?? []);
+        const fresh = (q.options ?? []).map((o) => named('TK-', o.label)).find((id) => id && !current.has(id));
+        const tk = named('TK-', a);
+        if (fresh && tk === fresh) {
+          const users = [...current].filter((id) => id.startsWith('UP-') && performers(fresh).includes(id));
+          out.push(run('set', ...users, fresh) && `The branch is now for this task. ${saved}`);
+          if (!users.length) out.push(run('choose', 'users', '--hint', fresh));
+        } else if (fresh && ['both', 'all of them'].includes(a)) out.push(run('extend', fresh) && `The branch serves both tasks. ${saved}`);
+        else if (fresh && (a === 'the tasks so far' || current.has(tk))) out.push(run('keep', fresh) && `The branch stays as it is. ${saved}`);
+        else out.push(open(answer));
+      }
+    }
+    const text = out.filter(Boolean).join('\n');
+    if (text) console.log(text);
+    break;
+  }
   case 'keep': {
     // The answer "as set for this branch": this task isn't raised again here
     const ids = rest.filter((id) => items.has(id));
@@ -1203,7 +1263,7 @@ switch (mode) {
   case 'choose': {
     // The lists to get started: choose users | choose tasks <UP> [--hint TK-1,TK-2]
     const h = rest.indexOf('--hint');
-    const hints = h >= 0 ? (rest.splice(h, 2)[1] ?? '').split(',').filter((id) => items.has(id)) : likelyTasks();
+    const hints = h >= 0 ? (rest.splice(h, 2)[1] ?? '').split(',').filter((id) => items.has(id)) : likelyTasks().length ? likelyTasks() : (readJson(obligationsFile)[branch]?.likely ?? []).filter((id) => items.has(id));
     if (rest[0] === 'tasks' && rest[1]?.startsWith('UP-') && items.has(rest[1])) console.log(`Ask next, ${ask()}:\n${taskQuestion(rest[1], hints)}`);
     else if (!rest.length || rest[0] === 'users') console.log(`Ask, ${ask()}:\n${userQuestion(hints)}`);
     else { console.error('Usage: choose users | choose tasks <UP-n> [--hint TK-1,TK-2]'); process.exit(1); }
@@ -1392,7 +1452,7 @@ function cutpointText(id, current, times) {
         ? `- No UX focus yet. Infer it from the candidates (${script} status) and store it as an assumption: ${script} set <IDs> --inferred. Tell the user in one line, without asking; ask only if there is no candidate. Never infer backend - ask for that.`
         : '';
     if (times === 0)
-      return `- No UX focus yet. If this work is user-facing, ask once now for user and task: ${script} choose users brings the question. If the user skips, it stays open; if they decline, record it: ${script} decline focus "<reason>".${coachWhy}`;
+      return `- No UX focus yet. If this work is user-facing, ask once now for user and task: \n${userQuestion(likelyTasks())}\n  If the user skips, it stays open; if they decline, record it: ${script} decline focus "<reason>".${coachWhy}`;
     if (times === 1) return '- The UX focus of this branch is still open. Name it in one line, without asking again; it will be noted in the PR description.';
     return '';
   }

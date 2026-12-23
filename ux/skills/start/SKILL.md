@@ -105,7 +105,10 @@ UX inventory ready: ux.md
 Next:
 - /ux:research TK-3 to research a task or profile in Product Context Analyzer
 - /ux:update after the docs or code change
+- Just ask for something your users will notice: the skill asks who it is for
 ```
+
+If changes to ux.md asked for approval during the scan, add in one sentence that this is the person's setting and that they can allow ux.md for good, and show the rule from "What asks for your approval" in the plugin README, with the path of this project's inventory. Show it only; never write a permission rule yourself.
 
 ## Notes
 

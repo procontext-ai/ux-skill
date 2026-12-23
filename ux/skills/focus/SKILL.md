@@ -99,7 +99,7 @@ The session-start context shows the focus of the current branch, or its candidat
 - **advisor**: ask with two lists, one after the other
 - **coach**: the same, and add one sentence on why: knowing who the work is for and what they want to do, design and wording can be checked against it. Leave the sentence out once the status says the person names the focus by themselves
 
-**Two lists: first the user, then the task.** The hook brings the first question with the request; `choose users` prints it at any time, and `choose tasks <UP>` the second one with the tasks of the chosen user. Ask them as they come, with AskUserQuestion when it is available:
+**Two lists: first the user, then the task.** The hook brings the first question with the request; `choose users` prints it at any time, and `choose tasks <UP>` the second one with the tasks of the chosen user. Ask them as they come, with AskUserQuestion when it is available. A hook saves the answers given in the dialog and brings the next question, so run no command for them; the command is for an answer in plain text, or when nothing says that it was saved:
 
 > To get started, let's set the user and the task. Who is this work for?
 >
@@ -115,7 +115,7 @@ When the user names the focus without being asked, set it with `--unprompted`: i
 
 ## A request about another task
 
-When a request seems to be about another task than the one set for the branch, the hook brings one list: the new task, the current one, or both. The hook only sees words, so judge first whether the request is really about it. If it is, ask while the direction is still open, and run the command of the answer; as note taker, say it and note it for the PR. If it merely mentions the words, ignore the hint without a comment.
+When a request seems to be about another task than the one set for the branch, the hook brings one list: the new task, the current one, or both. The hook only sees words, so judge first whether the request is really about it. If it is, ask while the direction is still open, the answer is saved like the others; as note taker, say it and note it for the PR. If it merely mentions the words, ignore the hint without a comment.
 
 ## Open obligations
 
