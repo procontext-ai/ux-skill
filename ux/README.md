@@ -40,6 +40,10 @@ The role sets how much initiative the skill takes, never what it makes sure is c
 
 Choose for good with `/ux:focus mode note-taker | advisor | coach`; your choice holds in all projects (`~/.claude/ux-engagement.json`). A team sets its default in `.claude/ux.json` (`"engagement": "advisor"`); `/ux:focus mode team` follows it again.
 
+### In a project without ux.md
+
+The skill needs ux.md to say anything useful. In a git repository without one, it adds one short hint at the end of the first answer: `/ux:start` drafts it from your docs and code. The hint appears once per project (remembered in `~/.claude/ux-hints.json`), then the skill stays silent there.
+
 ### What asks for your approval
 
 The skill never changes your permission settings and approves nothing by itself.

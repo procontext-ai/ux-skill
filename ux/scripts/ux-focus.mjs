@@ -250,6 +250,9 @@ const stem = (w) => {
   const kept = base.length > 2 ? base : w;
   return kept.replace(/([bdglmnprt])\1$/, '$1').replace(/(.{2,})e$/, '$1');
 };
+// A shared branch is named after its place in the workflow, not after the work: its name points to no item
+const SHARED_BRANCH = /^(main|master|trunk|dev|devel|develop|development|staging|stage|test|testing|qa|uat|preview|production|prod|next|release([/-].*)?)$/i;
+const wordsOfBranch = () => new Set(SHARED_BRANCH.test(branch) ? [] : words(branch));
 const STOP_STEMS = new Set([...STOP].map(stem));
 const words = (text) =>
   text
@@ -277,7 +280,7 @@ function candidates() {
       .join('\n').split('\n').filter(Boolean),
   );
   const commits = base ? git('log', '--format=%s', `${base}..HEAD`) : '';
-  const branchWords = new Set(words(branch));
+  const branchWords = wordsOfBranch();
   const commitWords = new Set(words(commits));
   const scores = new Map();
   const add = (id, points, why) => {
@@ -357,7 +360,7 @@ function branchSignals() {
   const changed = new Set([...lines('diff', '--name-only', base || 'HEAD'), ...lines('diff', '--name-only', '--cached'), ...lines('ls-files', '--others', '--exclude-standard')]);
   const added = new Set([...lines('diff', '--name-only', '--diff-filter=A', base || 'HEAD'), ...lines('ls-files', '--others', '--exclude-standard')]);
   const commits = base ? git('log', '--format=%s', `${base}..HEAD`) : '';
-  signalsCache = { base, changed, added, branchWords: new Set(words(branch)), commitWords: new Set(words(commits)) };
+  signalsCache = { base, changed, added, branchWords: wordsOfBranch(), commitWords: new Set(words(commits)) };
   return signalsCache;
 }
 
