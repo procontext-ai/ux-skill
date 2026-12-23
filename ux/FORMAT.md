@@ -85,6 +85,7 @@ Any ID in an item's sub-bullets is a link to that item. The common ones:
 |---|---|---|
 | `performs:` | profile | tasks the profile does |
 | `by:` | task, journey | profiles who do it |
+| `also called:` | any item | other words people use for it, comma-separated, such as a screen name; requests find the item by them |
 | `uses:` | task | task objects it acts on |
 | `tasks:` | journey | tasks in the journey |
 | `goals:` / `for:` | profile / goal | goals and whom they belong to |

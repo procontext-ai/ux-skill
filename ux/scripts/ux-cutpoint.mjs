@@ -21,7 +21,7 @@ if (!/\bgit\b(?:\s+-[cC]\s+\S+)*[^|;&]*?\bcommit\b(?![-\w])/.test(command) || /-
 const dir = process.env.CLAUDE_PROJECT_DIR || input.cwd || process.cwd();
 let text = '';
 try {
-  text = execFileSync(process.execPath, [fileURLToPath(new URL('./ux-focus.mjs', import.meta.url)), 'cutpoint', 'commit', '--project', dir], {
+  text = execFileSync(process.execPath, [fileURLToPath(new URL('./ux-focus.mjs', import.meta.url)), 'cutpoint', 'commit', '--project', dir, ...(input.session_id ? ['--session', input.session_id] : [])], {
     encoding: 'utf8',
     timeout: 8000,
   }).trim();

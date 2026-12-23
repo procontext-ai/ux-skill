@@ -17,13 +17,28 @@ The skill works with you in one of three roles, which give you a model of what t
 
 | Role | Relationship | What it does |
 |---|---|---|
-| **note taker** | takes the notes for you | infers the focus and context, marks them as assumptions, asks only when it can't infer; you confirm at the PR |
-| **advisor** (default) | an expert on standby | stays in the background, speaks up when something needs your decision, answers whenever you ask |
-| **coach** | coaches actively | asks, explains why it matters and how, steps back once you have the habit |
+| **note taker** | takes the notes for you | says in one line whom it assumes the work is for, marks it as an assumption, asks only when it can't infer; you confirm at the PR |
+| **advisor** (default) | an expert at the table | speaks up while you plan: whom the work is for, what to keep in mind from ux.md, one question when user or task is unclear |
+| **coach** | coaches actively | as the advisor, and explains why it matters and how, steps back once you have the habit |
+
+On the first request of a session that plans something for users, the skill introduces itself and asks which role it should take **for this session**, or none: then it stays silent. A role chosen with `/ux:focus mode` holds for good, and the skill doesn't ask anymore. Purely technical sessions never see the introduction.
+
+Whatever it says stands in a quote block that starts with its name, so you see where it begins and ends; the rest of the answer is Claude's own (`UserPromptSubmit` hook → `scripts/ux-prompt.mjs`):
+
+> **UX Advisor**  
+> **Who this is for** (from your ux.md): patients. Task: "Move an appointment"  
+> **What matters for the design**  
+> - They have to cancel and book again today, and often lose their slot. So hold the old time until the new one is confirmed
+
+And after the design or change:
+
+> **UX Advisor · How your users shaped this:** the old slot stays reserved until the new one is confirmed, so nobody ends up without an appointment
+
+On a new branch, two lists set who the work is for and what they want to do - or "No users, technical work". The answer is kept for the branch. When a later request is about another task, the skill asks right away, not at the commit. Each topic comes up once per session, at most one question at a time, and never on backend branches.
 
 The role sets how much initiative the skill takes, never what it makes sure is captured. A question you skip stays an open obligation and comes back at the next commit (a `PostToolUse` hook after `git commit` → `scripts/ux-cutpoint.mjs`); it escalates in visibility, not frequency, and ends as a note in the PR description. When you draft a PR, the skill reflects on whether the role fits your recent answers and may offer another one, once. It never blocks work and never switches the role by itself.
 
-Choose with `/ux:focus mode note-taker | advisor | coach`; your choice holds in all projects (`~/.claude/ux-engagement.json`). A team sets its default in `.claude/ux.json` (`"engagement": "advisor"`); `/ux:focus mode team` follows it again.
+Choose for good with `/ux:focus mode note-taker | advisor | coach`; your choice holds in all projects (`~/.claude/ux-engagement.json`). A team sets its default in `.claude/ux.json` (`"engagement": "advisor"`); `/ux:focus mode team` follows it again.
 
 ## Global context and footprint
 

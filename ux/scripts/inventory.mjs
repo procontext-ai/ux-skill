@@ -23,6 +23,41 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 
+// The skill's voice: one recognizable partner in the conversation, whatever it says and whenever.
+// Session start, requests and commits share this wording, so a role sounds the same at every moment.
+export const ROLE_TITLES = { 'note-taker': 'Note Taker', advisor: 'Advisor', coach: 'Coach' };
+// "UX skill" is only the name in the question about the role; from then on the role speaks
+export const speaker = (role) => `UX ${ROLE_TITLES[role]}`;
+export const signature = (role) => `**${speaker(role)}**`;
+export const VOICE_RULES =
+  'Plain words: say what an item means. Never show an ID (such as TK-1 or UP-2) to the person, neither in text nor in questions; IDs are for commands and for editing ux.md. Only when the person uses an ID or asks for it, answer with it. Give the name of a task as a name, in quotes, and never bend it into the grammar of your sentence. Short sentences, one thought each; no internal words of the skill, such as focus, scope or inventory. Say only what the ux.md entry says; your own conclusion follows after "So". A question comes last, on its own, ends with a question mark and says what a yes does. Everything you say in this role stands in one quote block (every line starts with ">"), starting with your name, so the person sees where it begins and ends. The rest of the answer stands outside, without your name, and is Claude\'s own work: never mix the two. Reading ux.md is no step for a task list; what you found is told here.';
+
+// What the person sees while something is planned: whom it is for, what matters for the design, and how that shaped the result
+export function planningShape(role) {
+  const lines = [
+    'Open the answer with this quote block; after it, a blank line, then the answer itself outside the block:',
+    `  > ${signature(role)}`,
+    '  >',
+    role === 'note-taker'
+      ? '  > **Who this is for** (assumed, from your ux.md): <the users>. Task: "<task name>"'
+      : '  > **Who this is for** (from your ux.md): <the users>. Task: "<task name>"',
+  ];
+  if (role !== 'note-taker')
+    lines.push(
+      '  >',
+      '  > **What matters for the design**',
+      '  > - <what these users need, run into or must respect>. So <what this means for the design>',
+      ...(role === 'coach' ? ['  >', '  > **Why it matters:** <one sentence on the UX idea behind it, for someone new to it>'] : []),
+      '  >',
+      '  > <only if needed: one question>',
+    );
+  lines.push(
+    `After a design or change, close with one more quote block: "> **${speaker(role)} · How your users shaped this:** <what it changed and why>${role === 'coach' ? ' <one way to check it with users>' : ''}".`,
+    `${role === 'note-taker' ? 'Ask no questions. ' : 'One to three points. '}Once per topic, not in every answer; only what makes a difference to the decision, and leave a part out rather than fill it. ${VOICE_RULES}`,
+  );
+  return lines.join('\n');
+}
+
 export const DEFAULT_PCA = 'https://context-analyzer.com';
 export const engagementFile = () => path.join(os.homedir(), '.claude', 'ux-engagement.json');
 

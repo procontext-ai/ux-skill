@@ -132,7 +132,7 @@ Only gaps, confirmed themes and open questions from a brief are promoted into ux
 
 ux.md is the design environment of the project: user and task context belongs in every activity that changes what users experience - designing a UI, changing a flow or wording, writing scenarios or UX prompts, coding a user-facing function. A session-start hook puts a compact index of ux.md into context for this.
 
-0. **Focus** - the session-start context shows the branch's focus. If it is set, it is the starting point for mapping. If it is not set, get it as the skill's role says - the note taker infers it as an assumption, the advisor asks once, the coach asks and explains why - and store it (see the focus skill). A profile or task that isn't in ux.md yet is offered for adding, then becomes the focus.
+0. **Focus** - the session-start context shows the branch's focus. If it is set, it is the starting point for mapping. If it is not set, get it as the skill's role says - the note taker infers it as an assumption, the advisor asks with two lists (first the user, then the task), the coach also explains why - and store it (see the focus skill). A profile or task that isn't in ux.md yet is offered for adding, then becomes the focus.
 1. **Map** the request to the profiles and tasks it affects. Read their ux.md entries and links: task objects, pain points, UX objectives, constraints, open questions.
 2. **Read research** when the item links a design brief, object brief, work context or requirements set; follow its structure, needs and task objects. For a data model, API, form or list, map the request to task objects first and read their object briefs.
 3. **Ask, then proceed** when context is missing:
@@ -140,7 +140,25 @@ ux.md is the design environment of the project: user and task context belongs in
    - The context is unclear, contradicts ux.md, or an open question applies → ask that one question
    - A central task has no brief or requirements set → say so and offer task research, without blocking (only when PCA is configured, see "Offering research")
    Ask at most one short question, and the focus question counts as it. If the user says go ahead, proceed and state the assumptions you made.
-4. **Say what you used** - which items and briefs shaped the result, labeled by source (see "Where answers come from").
+4. **Speak in your role** - open with whom it is for and what matters for the design, close with how the users shaped the result. The hook brings the form for the role with the request:
+
+   ```
+   > **UX Advisor**
+   >
+   > **Who this is for** (from your ux.md): patients. Task: "Move an appointment"
+   >
+   > **What matters for the design**
+   > - They have to cancel and book again today, and often lose their slot. So hold the old time until the new one is confirmed
+
+   > **UX Advisor · How your users shaped this:** the old slot stays reserved until the new one is confirmed, so nobody ends up without an appointment
+   ```
+
+   - **One voice**: whatever the skill says - a proposal, a question, a hint at a commit - stands in one quote block that starts with "**UX <role>**", such as "**UX Advisor**". What stands outside is Claude's own work; never mix the two
+   - **No IDs** in what people read, neither in text nor in questions: names in quotes and plain words. IDs are for commands and for editing ux.md; use them with the person only when they do. Say only what the entry says; your own conclusion follows after "So"
+   - **The question comes last**, on its own, as a real question that says what a yes does. At most one
+   - The note taker says only whom it assumes the work is for, without a question; the coach adds one sentence on why it matters
+   - Name only what makes a difference to the decision; when nothing in ux.md does, leave the part out - filling it teaches people to skip it
+   - Reading ux.md is no step for a task list; what you found is told in this block
 
 Skip all of this for refactoring, infrastructure, tests, dependencies and other work users don't experience.
 
@@ -175,7 +193,7 @@ Implicit items that matter and have weak evidence also get an Open Question (`- 
 
 - **User Profiles** - roles, personas, job roles, stakeholders, user groups. Sub-bullets: `performs:` tasks, `goals:`, `pain points:`.
 - **Journeys** - end-to-end flows spanning several tasks, with phases as sub-bullets.
-- **Tasks** - what users do, phrased verb + object ("Submit travel expenses"). Sub-bullets: `by:` profiles, `uses:` task objects, `trigger:`, `done when:`.
+- **Tasks** - what users do, phrased verb + object ("Submit travel expenses"). Sub-bullets: `by:` profiles, `uses:` task objects, `trigger:`, `done when:`, and `also called:` with the other words people use for it, such as a screen name (comma-separated; requests then find the item by them, which works for every item).
 - **Task Objects** - the things tasks act on (expense report, project, invoice), with key states as sub-bullets.
 - **Goals** - what a profile wants to achieve, from their point of view. Sub-bullet `for:` profiles.
 - **UX Objectives** - measurable or checkable quality targets (effectiveness, efficiency, satisfaction, learnability, accessibility), e.g. "First project analyzed within 5 minutes of sign-up".
@@ -222,7 +240,7 @@ Rules:
 **On by default**, with the public PCA; the session-start context names the host. A team switches it off with `"pca": false` in `.claude/ux.json`, a person for themselves with `/ux:research off`. When it is off, never offer, suggest or mention research, PCA or handoffs; the plugin works from ux.md and the project alone, and briefs that already exist are still read and used.
 
 A profile or task without a brief or requirements set is guided only by its ux.md entry. Offer research at three moments, once per item, in the role's way - the note taker collects offers for the PR, the advisor offers once, the coach adds one sentence on why research before design pays off:
-- **Right after adding** a profile or task: "TK-22 has no research yet. Prepare research in PCA now?" with the answers "Prepare research", "Not now" and "Not for me" (AskUserQuestion when available)
+- **Right after adding** a profile or task: "“Move an appointment” has no research yet. Prepare research in PCA now?" with the answers "Prepare research", "Not now" and "Not for me" (AskUserQuestion when available)
 - **Before designing or building** for a central task without research (step 3 of "Before designing or building"), without blocking
 - **At a coverage gap**: after a commit, the hook names branch tasks without code and without research
 
@@ -237,11 +255,11 @@ On "Prepare research", run the research skill's handoff for that item (`/ux:rese
 
 ### The role of the skill
 
-The skill takes one of three roles, the user's personal choice or the team default (`/ux:focus mode`): **note taker** (takes the notes, marks assumptions, asks only when it can't infer), **advisor** (the default: an expert on standby who speaks up when something needs a decision) or **coach** (asks, explains why and how, steps back once a habit is there). The role sets how many dialogues the skill starts and whether it explains; it never changes what has to be captured - offers, confirmations before writing to ux.md, and the obligations of the focus skill hold in every role. Work that reaches profiles beyond the focus - computed from ux.md's links, no item is marked specially - always gets one line naming them, in every role.
+The skill takes one of three roles, the user's personal choice or the team default (`/ux:focus mode`): **note taker** (takes the notes, marks assumptions, asks only when it can't infer), **advisor** (the default: an expert at the table who speaks up while something is planned) or **coach** (as the advisor, explains why and how, steps back once a habit is there). The role sets how many dialogues the skill starts and whether it explains; it never changes what has to be captured - offers, confirmations before writing to ux.md, and the obligations of the focus skill hold in every role. Work that reaches profiles beyond the focus - computed from ux.md's links, no item is marked specially - always gets one line naming them, in every role.
 
 ### Context by affinity
 
-ux.md describes the problem space; what of it matters right now is decided by affinity, one score per item for the current branch: the focus and its links, changed files ux.md cites, words in the branch name and commits, items added during the branch, and the words or IDs of the request at hand. The session start puts the focus and the items of highest affinity into the context in detail, with the coverage of their tasks; the rest stays an index. Each request adds the items it points to that aren't in the context yet. Use those details before designing or building; read the ux.md entry of any other item a request touches.
+ux.md describes the problem space; what of it matters right now is decided by affinity, one score per item for the current branch: the focus and its links, changed files ux.md cites, words in the branch name and commits, items added during the branch, and the words or IDs of the request at hand. The session start puts the focus and the items of highest affinity into the context in detail, with the coverage of their tasks; the rest stays an index. Each request adds the items it points to that aren't in the context yet, who performs the task, and the pain points, open questions and goals linked to it or to these people. Pasted text, everyday words and the product's own name don't count as pointing to an item. Use those details before designing or building; read the ux.md entry of any other item a request touches.
 
 ## Conventions
 

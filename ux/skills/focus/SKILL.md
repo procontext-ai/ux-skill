@@ -67,11 +67,13 @@ Forget the focus of the current branch, for example when the branch changes dire
 
 ### `mode`: the role of the skill
 
+The skill introduces itself on the first request of a session that plans something for users, and asks for its role. The hook brings the wording and the commands: `mode <role> --session <id>` holds for that session only, and `mode off --session <id>` keeps the skill silent in it; `mode <role>` holds for good, in all projects, and ends the question. The latest choice wins.
+
 Without a role, report the current one in one line, with where it comes from (personal choice, team default or default). With a role, set it: it is the user's personal choice and holds in all their projects; `team` goes back to the team default. Explain the three roles in one line each when the user asks or seems unsure:
 
-- **note taker** - takes the notes for you: infers the focus and other context, marks it as an assumption, and asks only when it can't infer; you confirm at the PR
-- **advisor** (default) - an expert on standby: stays in the background, speaks up when something needs your decision, answers whenever you ask
-- **coach** - coaches actively: asks, explains why it matters and how to do it, and steps back once you have the habit
+- **note taker** - takes the notes for you: says in one line whom it assumes the work is for, marks it as an assumption, and asks only when it can't infer; you confirm at the PR
+- **advisor** (default) - an expert at the table: speaks up while you plan - whom the work is for, what to keep in mind - and asks one question when user or task is unclear
+- **coach** - coaches actively: as the advisor, and explains why it matters and how to do it, and steps back once you have the habit
 
 The role changes how much initiative the skill takes, never what it makes sure is captured.
 
@@ -94,16 +96,26 @@ List what still has to be captured on this branch and what the user declined, wi
 The session-start context shows the focus of the current branch, or its candidates, and the role. The user may have set it since, in a focus pane or with this command, so run `status` before acting. When the focus is not set and the user asks for the first time for work that users experience (see "Before designing or building" in the ux-inventory skill):
 
 - **note taker**: infer it from the candidates and store it as an assumption (`set ... --inferred`); say in one line what you assumed, without asking. Ask only when there is no candidate, and never infer backend
-- **advisor**: ask once
-- **coach**: ask once, and add one sentence on why: a focus names who the work is for and which task it serves, so design and wording can be checked against that task. Leave the sentence out once the status says the person names the focus by themselves
+- **advisor**: ask with two lists, one after the other
+- **coach**: the same, and add one sentence on why: knowing who the work is for and what they want to do, design and wording can be checked against it. Leave the sentence out once the status says the person names the focus by themselves
 
-The question:
+**Two lists: first the user, then the task.** The hook brings the first question with the request; `choose users` prints it at any time, and `choose tasks <UP>` the second one with the tasks of the chosen user. Ask them as they come, with AskUserQuestion when it is available:
 
-> This branch has no UX focus yet. It looks like **TK-12 Export results as CSV** for **UP-4**. Is that who and what this work is for, or is it backend work?
+> To get started, let's set the user and the task. Who is this work for?
+>
+> What does the Patient want to do?
 
-Use the AskUserQuestion tool when it is available, with the top candidates, "Backend - no user focus", "Not now" and room for another answer. Then set the focus and continue with the request. Never ask for refactoring, infrastructure, tests or dependencies.
+- The best match for the request comes first. Names only, no IDs
+- The free answer names someone or something else: look for a close match in ux.md, otherwise offer to add it (same rules as the ux-inventory skill), then go on with its ID
+- "No users, technical work" sets the branch to backend
+- A skipped question: go on with the best assumption and say so. Never ask for refactoring, infrastructure, tests or dependencies
+- The answer is kept for the branch. Later sessions don't ask again; they name user and task once and add "Tell me if that changes."
 
 When the user names the focus without being asked, set it with `--unprompted`: it shows that the habit is there.
+
+## A request about another task
+
+When a request seems to be about another task than the one set for the branch, the hook brings one list: the new task, the current one, or both. The hook only sees words, so judge first whether the request is really about it. If it is, ask while the direction is still open, and run the command of the answer; as note taker, say it and note it for the PR. If it merely mentions the words, ignore the hint without a comment.
 
 ## Open obligations
 
@@ -111,7 +123,7 @@ A skipped question doesn't disappear: a branch with commits but no focus, or wit
 
 - "Not now" or no answer: the obligation stays open; don't ask again in this turn
 - The user declines with a reason ("it's a spike", "will decide later"): record it with `decline focus "<reason>"`. Declining is a valid answer
-- **PR description**: when you draft one on a branch that isn't backend, run `obligations` and name every open or declined obligation in a short "UX" note for the reviewer, such as "UX focus: not set" or "UX focus: assumed TK-12 for UP-4, not confirmed". Never leave a gap out silently
+- **PR description**: when you draft one on a branch that isn't backend, run `obligations` and name every open or declined obligation in a short "UX" note for the reviewer, such as "UX focus: not set" or "User and task: assumed Patient, “Move an appointment”, not confirmed". Never leave a gap out silently
 
 ## The branch scope at a commit
 
@@ -137,4 +149,4 @@ Feed the reflection when you notice the signals:
 When the focus is set, it is the default context for every user-facing request on the branch:
 - Read the focused items in ux.md and their linked briefs and requirements set before designing or building
 - If a request clearly serves another profile or task, say so in one line and offer to change or extend the focus
-- Name the focus when you start user-facing work: "Working on TK-12 Export results as CSV for UP-4"
+- Name the focus when you start user-facing work: "Working on "Export results as CSV" for the Business Analyst"

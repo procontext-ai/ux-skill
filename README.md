@@ -10,7 +10,7 @@ AI writes code fast, but it doesn't know who the code is for. This plugin gives 
 - **Branch scope monitor** - after each commit: what the work touches beyond its focus, which users it reaches, and new screens ux.md doesn't know yet
 - **Coverage** - which tasks of each profile the product supports in code, and which of the branch's tasks have no code yet
 - **Open about its footprint** - every session states what the skill added, for the whole product and for the branch, in tokens; the dashboard shows it over time, against a budget you set and against importing all of ux.md
-- **A partner, in the role you choose** - note taker, advisor (default) or coach. The role sets how much the skill speaks up, never what it makes sure is captured
+- **A partner, in the role you choose** - UX Advisor (default), UX Coach or UX Note Taker, or none for a session. It speaks up while you plan, not after the work is done: who this is for, what matters for the design, and how your users shaped the result. What it says stands in a frame of its own
 
 - **Research in [Product Context Analyzer](https://context-analyzer.com)** - when a task has no research yet, the skill writes the research statement, tells you where to enter it in PCA and what to bring back, and turns PCA's results into design briefs. On by default; `/ux:research off` switches it off for you, `"pca": false` in `.claude/ux.json` for a team. Everything else works from ux.md alone
 - **The vocabulary of the profession** - the skill speaks the terms of ProContext's glossary of human-centered design, aligned with CPUX-F, the foundation level of the UXQB certification; as coach, it explains them as they come up
@@ -36,7 +36,7 @@ Or inside a Claude Code session: `/plugin marketplace add procontext-ai/ux-skill
 
 1. Open Claude Code in your repository and run `/ux:start`. It scans docs and code and drafts ux.md, marking what it inferred. Read it, correct it, commit it - it is a team document
 2. On a feature branch, run `/ux:dashboard`: the focus it proposes, the scope, coverage, and the next step
-3. Set the focus with `/ux:focus UP-1 TK-3`, or answer when the skill asks. Then work as usual
+3. Ask for something your users will notice. The skill introduces itself, asks for its role, and then who the work is for and what they want to do. Your answers are kept for the branch. Then work as usual
 4. After a while, `/ux:update` rescans what changed
 
 | Command | What it does |
