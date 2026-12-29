@@ -70,6 +70,7 @@ One line per item, details in sub-bullets:
 - **explicit or implicit** - stated in a source, or inferred from one. Inferred items that matter get an open question
 - **evidence** - the last segment: `path:line` for docs and code, `user` for something a team member said, `chat <date>` for an earlier conversation, `PCA <project>` for imported research
 - **`also: path:line`** - more evidence. Evidence in code is what the coverage estimate counts: a task with code evidence counts as supported in the product, one known only from docs or conversations as not yet
+- **`user requirement: must be able to ...`** - what users must be able to do or see in a task, in which situation. Decisions about prices, plans or the design are kept only in this form
 
 Removed items are struck through and kept, so their IDs are never reused:
 
@@ -134,7 +135,7 @@ An optional `.claude/ux.json` in the product repository:
 |---|---|---|
 | `repo`, `path` | none, `ux` | ux.md lives in a repository of its own, cloned into `path` |
 | `share` | `auto` | `auto` commits and pushes confirmed changes to that repository at once; `ask` asks first |
-| `engagement` | `advisor` | the team's default role of the skill: `note-taker`, `advisor` or `coach`. Each person can choose their own |
+| `engagement` | `advisor` | the team's default role of the skill: `note-taker` or `advisor`. Each person can choose their own |
 | `scopeLimit` | 2 | how many tasks or profiles outside its focus a branch may serve before the skill suggests splitting it |
 | `budget` | `{ "session": 2500, "request": 600, "globalShare": 0.25 }` | estimated tokens the plugin may add at a session start and per request; `globalShare` is the part of a session start reserved for the global layer - what one layer leaves unused, the other may use |
 | `pca` | the public PCA | research in Product Context Analyzer: `{ "host": ... }` for another host, `false` to switch it off for the team. A person switches it off for themselves with `/ux:research off` |

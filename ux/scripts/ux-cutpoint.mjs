@@ -16,12 +16,14 @@ try {
 
 const command = String(input.tool_input?.command ?? '');
 // A commit, not a commit-related query such as "git log" or "git commit --help"
-if (!/\bgit\b(?:\s+-[cC]\s+\S+)*[^|;&]*?\bcommit\b(?![-\w])/.test(command) || /--(help|dry-run)\b/.test(command)) process.exit(0);
+const runs = (what) => new RegExp(`\\bgit\\b(?:\\s+-[cC]\\s+\\S+)*[^|;&]*?\\b${what}\\b(?![-\\w])`).test(command);
+const cut = /--(help|dry-run)\b/.test(command) ? '' : runs('commit') ? 'commit' : runs('push') ? 'push' : '';
+if (!cut) process.exit(0);
 
 const dir = process.env.CLAUDE_PROJECT_DIR || input.cwd || process.cwd();
 let text = '';
 try {
-  text = execFileSync(process.execPath, [fileURLToPath(new URL('./ux-focus.mjs', import.meta.url)), 'cutpoint', 'commit', '--project', dir, ...(input.session_id ? ['--session', input.session_id] : [])], {
+  text = execFileSync(process.execPath, [fileURLToPath(new URL('./ux-focus.mjs', import.meta.url)), 'cutpoint', cut, '--project', dir, ...(input.session_id ? ['--session', input.session_id] : []), ...(input.transcript_path ? ['--transcript', input.transcript_path] : [])], {
     encoding: 'utf8',
     timeout: 8000,
   }).trim();

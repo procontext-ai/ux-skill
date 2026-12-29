@@ -1,12 +1,12 @@
 # Glossary of human-centered design
 
-A short version of ProContext's glossary of human-centered design, for the terms this plugin and its coaching use. The full glossary, in German: https://procontext.de/methodik-und-wissen/begriffe.html. The terms follow CPUX-F, the foundation level of the UXQB's certification for UX professionals, and the ISO standards named with each entry; the wording is ProContext's own.
+A short version of ProContext's glossary of human-centered design, for the terms this plugin uses. The full glossary, in German: https://procontext.de/methodik-und-wissen/begriffe.html. The terms follow CPUX-F, the foundation level of the UXQB's certification for UX professionals, and the ISO standards named with each entry; the wording is ProContext's own.
 
 © ProContext Inc. Licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/): you may share and adapt it, naming ProContext Inc. as the source. This license covers this file only; the plugin's code is under MIT.
 
 Status: draft for review by ProContext.
 
-Format: `- **Term** - definition · after <source>`. A `match:` sub-bullet lists the phrases that bring the entry into a coaching session; entries without it are looked up only when asked.
+Format: `- **Term** - definition · after <source>`. A `match:` sub-bullet lists the phrases a term is recognized by, for a later coach; today entries are looked up when asked.
 
 ## Context of use
 

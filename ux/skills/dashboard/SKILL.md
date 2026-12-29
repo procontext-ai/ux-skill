@@ -21,7 +21,7 @@ Show where the project's UX understanding stands, in a few lines, with one next 
 <research behind the task, or "no research yet">
 <open obligations, if any: "still open: focus not confirmed">
 Scope: <n items outside the focus, by name, with the profiles they reach beyond it | "nothing outside the focus">; <gaps: n new files ux.md doesn't cover>
-Working with the skill as <note taker | advisor | coach>
+Working with the skill as <note taker | advisor>
 → <next step>
 
 **Coverage**

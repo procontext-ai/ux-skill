@@ -10,25 +10,33 @@
 //   node ux-focus.mjs candidates          candidates inferred from changed files, branch name and commits
 //   node ux-focus.mjs set UP-10 TK-12 ... set the focus to ux.md items (profiles, tasks, task objects)
 //        --inferred                       the skill inferred it: an assumption until the user confirms it
-//        --unprompted                     the user named the focus without being asked (a coaching signal)
+//        --unprompted                     the user named the focus without being asked
 //   node ux-focus.mjs set backend         mark the branch as work users don't experience
 //   node ux-focus.mjs confirm             the user confirms an inferred focus
 //   node ux-focus.mjs clear               forget the focus of the current branch
-//   node ux-focus.mjs mode [role|team]    the role of the skill: note-taker, advisor or coach; "team" follows the team default;
+//   node ux-focus.mjs mode [role|team]    the role of the skill: note-taker or advisor; "team" follows the team default;
 //                                         with --session <id> for that session only, also "off"
 //   node ux-focus.mjs obligations         what still has to be captured on this branch, and what was declined
 //   node ux-focus.mjs decline <id> <why>  record that the user declines an obligation (focus, confirm), with the reason
-//   node ux-focus.mjs signal <type>       record a signal for role reflection: asked-why, new-to-area
 //   node ux-focus.mjs reflect             at a moment of reflection: does the role fit, or offer another (once per branch)
 //   node ux-focus.mjs cutpoint commit     the guidance for a commit, for the cut-point hook (empty when nothing is open)
 //   node ux-focus.mjs context [json]      the global layer and the branch context for a session start (--session <id>)
 //                                         --fresh: the session's context was summarized or cleared, so start over
 //   node ux-focus.mjs prompt              the items a request points to, and what to say while planning, by role
 //                                         (reads the hook's JSON on stdin)
+//   node ux-focus.mjs turn-end            what the last answer left out: a line for the person (reads the stop hook's JSON on stdin)
 //   node ux-focus.mjs log start ...       record what a session start added (--global, --branch, --frame, --ids)
 //   node ux-focus.mjs choose users|tasks  the questions to get started: whom the work is for, then the tasks of <UP>
+//   node ux-focus.mjs cover add|switch|no <ID>  the answer about a detected user or task
 //   node ux-focus.mjs answer              save the answers to the skill's own questions (reads the dialog hook's JSON on stdin)
 //   node ux-focus.mjs scope | extend      what the branch reaches beyond its focus; extend the focus with it
+//   node ux-focus.mjs reader [on|off]     the reader that follows the conversation, for this person: show, switch off or on
+//   node ux-focus.mjs found               what the reader found on this branch and ux.md does not hold yet
+//   node ux-focus.mjs coverage            which of the tasks talked about are in this branch, with the places in the code
+//        coverage later|back "<task>"     leave a task to later work, or take it back; coverage on|off for this person
+//        coverage users                   for a pull request: the recorded tasks of the users this branch is for, and those talked about
+//   node ux-focus.mjs cover-end           save the result of a coverage check (reads the subagent hook's JSON on stdin)
+//   node ux-focus.mjs read-end            save what the reader found (reads the subagent hook's JSON on stdin)
 //   node ux-focus.mjs research [on|off]   research with PCA for this person: show, switch off or on
 //   node ux-focus.mjs sections            JSON: the skill's sections and the team's own sections of ux.md, for /ux:start
 //   --project <dir>                       project directory (default: CLAUDE_PROJECT_DIR or cwd)
@@ -39,8 +47,11 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { locate, planningShape, ROLES, signature, speaker, teamSections, VOICE_RULES } from './inventory.mjs';
+import { ADDED_DETAIL, asRole, BLOCKS, capture, CAPTURED, detectedDialog, dialog, HOW_TO_ASK, inform, KIND_NAMES, locate, planningShape, questionKind, QUESTIONS, ROLES, speaker, teamSections, title as headline, VOICE_RULES } from './inventory.mjs';
+import { createReader, isNotification } from './reader.mjs';
+import { createCoverage } from './coverage.mjs';
 
 const args = process.argv.slice(2);
 const projectArg = args.indexOf('--project');
@@ -53,6 +64,8 @@ const flag = (name) => {
 };
 const sessionArg = args.indexOf('--session');
 let session = sessionArg >= 0 ? args.splice(sessionArg, 2)[1] : null;
+const transcriptArg = args.indexOf('--transcript');
+let transcript = transcriptArg >= 0 ? args.splice(transcriptArg, 2)[1] : null;
 const inferred = flag('--inferred');
 const unprompted = flag('--unprompted');
 const freshContext = flag('--fresh');
@@ -101,7 +114,7 @@ function syncState() {
 }
 const branch = git('branch', '--show-current') || '(no branch)';
 if (!fs.existsSync(uxFile)) {
-  if (['line', 'cutpoint', 'context', 'prompt'].includes(mode)) process.exit(0);
+  if (['line', 'cutpoint', 'context', 'prompt', 'turn-end', 'read-end', 'cover-end'].includes(mode)) process.exit(0);
   // A dashboard still shows something without ux.md: the offer to scan
   if (mode === 'dashboard') console.log(JSON.stringify({ branch, focus: null, candidates: null, inventory: null, research: [], sync: syncState(), pca: inv.pcaHost }));
   else console.log('No ux.md in this project. Run /ux:start first.');
@@ -110,6 +123,8 @@ if (!fs.existsSync(uxFile)) {
 
 // --- ux.md items with their evidence paths and links ---
 const items = new Map();
+// Places in an evidence note: "user, src/a.tsx, src/b.ts:12" names two, with or without a line
+const placesIn = (text) => [...text.matchAll(/(?:^|[\s,(])((?:[\w.$@()-]+\/)+[\w.$@()-]+\.[a-z]{1,8}|[\w.$@-]+\.[a-z]{1,8}(?=:\d))(?=[:\s,)]|$)/gi)].map((m) => m[1]);
 let current = null;
 let lastScan = null;
 // The overview: a few lines of prose under "## Overview", with the documents it was condensed from
@@ -133,15 +148,14 @@ for (const line of fs.readFileSync(uxFile, 'utf8').replace(/^﻿/, '').split(/\r
     const desc = parts[0].replace(/^-\s*/, '').trim();
     current = { id: item[1], name: item[2], desc, kind, paths: [], links: {}, refs: new Set(), block: [] };
     items.set(current.id, current);
-    const evidence = parts[parts.length - 1].match(/^([\w./$@-]+):\d+/);
-    if (evidence) current.paths.push(evidence[1]);
+    current.paths.push(...placesIn(parts[parts.length - 1]));
     for (const id of desc.match(/\b[A-Z]{2}-\d+\b/g) ?? []) current.refs.add(id);
     continue;
   }
   if (/^- ~~/.test(line) || /^#/.test(line)) { current = null; continue; }
   if (!current) continue;
-  const also = line.match(/^\s+- also:\s*([\w./$@-]+):\d+/);
-  if (also) current.paths.push(also[1]);
+  const also = line.match(/^\s+- also:\s*(.+)$/);
+  if (also) current.paths.push(...placesIn(also[1]));
   else if (/^\s+- /.test(line)) {
     // Any ID an item mentions is a link: ux.md's own links, whatever they are called
     for (const id of line.match(/\b[A-Z]{2}-\d+\b/g) ?? []) if (id !== current.id) current.refs.add(id);
@@ -196,16 +210,16 @@ const today = () => new Date().toISOString().slice(0, 10);
 
 // --- the role of the skill: personal, in all projects, over the team default ---
 const engagementFile = path.join(os.homedir(), '.claude', 'ux-engagement.json');
-const ROLE_NAMES = { 'note-taker': 'note taker', advisor: 'advisor', coach: 'coach' };
+const ROLE_NAMES = { 'note-taker': 'note taker', advisor: 'advisor' };
 // A role for this session only, chosen when the skill introduced itself
 const sessionsFile = path.join(os.homedir(), '.claude', 'projects', key, 'ux-sessions.json');
 // "None": the skill says nothing in this session. The context of ux.md still reaches Claude, silently
 const isOff = () => !!session && readJson(sessionsFile)[session]?.role === 'off';
 function role() {
-  const here = session ? readJson(sessionsFile)[session]?.role : null;
-  if (ROLES.includes(here)) return { role: here, from: 'chosen for this session' };
-  const personal = readJson(engagementFile).role;
-  if (ROLES.includes(personal)) return { role: personal, from: 'personal choice' };
+  const here = session ? asRole(readJson(sessionsFile)[session]?.role) : null;
+  if (here) return { role: here, from: 'chosen for this session' };
+  const personal = asRole(readJson(engagementFile).role);
+  if (personal) return { role: personal, from: 'personal choice' };
   if (inv.teamRole) return { role: inv.teamRole, from: 'team default' };
   return { role: 'advisor', from: 'default' };
 }
@@ -223,14 +237,11 @@ function signalCounts() {
   for (const s of readJson(engagementFile).signals ?? []) if (s.date >= since) counts[s.type] = (counts[s.type] ?? 0) + 1;
   return counts;
 }
-// Coach mode fades per habit: a habit the person shows needs no more coaching
-const HABIT_THRESHOLD = 3;
-const habits = () => ({ focus: (signalCounts()['named-unprompted'] ?? 0) >= HABIT_THRESHOLD });
 
 // --- open obligations per branch: what has to be captured, what was declined, how often it was raised ---
 const obligationsFile = path.join(os.homedir(), '.claude', 'projects', key, 'ux-obligations.json');
 const OBLIGATIONS = {
-  focus: 'the branch has commits but no UX focus',
+  focus: 'the branch has commits, but no user or no task is set',
   confirm: 'the UX focus is inferred, not confirmed by a person',
 };
 
@@ -263,9 +274,10 @@ const words = (text) =>
     .map(stem)
     .filter((w) => w.length > 1 && !STOP_STEMS.has(w));
 
-// Where the branch started: from the remote's default branch, or a local main branch when there is no remote
+// Where the branch started: from the remote's default branch, or a local main branch when there is no remote.
+// A shared branch holds everybody's work, so there only what isn't pushed yet is this person's
 function baseCommit() {
-  const refs = [git('symbolic-ref', '--short', 'refs/remotes/origin/HEAD'), 'origin/main', 'origin/master', 'main', 'master'];
+  const refs = [...(SHARED_BRANCH.test(branch) ? [`origin/${branch}`] : []), git('symbolic-ref', '--short', 'refs/remotes/origin/HEAD'), 'origin/main', 'origin/master', 'main', 'master'];
   for (const ref of refs) {
     if (!ref || ref === branch || !git('rev-parse', '--verify', '--quiet', ref)) continue;
     return git('merge-base', 'HEAD', ref);
@@ -367,7 +379,11 @@ function branchSignals() {
 const FOCUS_SCORE = 10;
 // From here on, a request points to an item clearly enough to bring it into the context
 const PROMPT_MIN = 1.5;
-// Scores, with the reasons behind them; "work" marks signals from the branch itself (not just links)
+// A changed file points to an item only when it is code few tasks share; a file behind many tasks says nothing about one
+const TELLING_TASKS = 2;
+const isTelling = (p) => !/\.(md|mdx|txt)$/i.test(p) && [...items.values()].filter((it) => it.id.startsWith('TK-') && it.paths.includes(p)).length <= TELLING_TASKS;
+// Scores, with the reasons behind them; "work" marks signals from the branch itself (not just links), "evidence" those that
+// are more than a word: changed files and items added on the branch. "named" says that the request names the item.
 function affinity({ prompt = '' } = {}) {
   const s = branchSignals();
   const scores = new Map();
@@ -375,7 +391,8 @@ function affinity({ prompt = '' } = {}) {
     if (!items.has(id) || points <= 0) return;
     const e = scores.get(id) ?? { id, score: 0, work: 0, prompt: 0, why: [] };
     e.score += points;
-    if (work === true) e.work += points;
+    if (work === true || work === 'evidence') e.work += points;
+    if (work === 'evidence') e.evidence = true;
     if (work === 'prompt') e.prompt += points;
     if (!e.why.includes(why)) e.why.push(why);
     scores.set(id, e);
@@ -387,13 +404,15 @@ function affinity({ prompt = '' } = {}) {
     const ns = neighbors(id);
     for (const n of ns) add(n, Math.min(3, 18 / ns.size), `linked to ${id}`);
   }
-  const known = focus?.known ? new Set(focus.known) : null;
+  const known = focus?.known && !SHARED_BRANCH.test(branch) ? new Set(focus.known) : null;
   const promptWords = new Set(words(ownWords(prompt)));
   const promptIds = new Set(prompt.match(/\b[A-Z]{2}-\d+\b/g) ?? []);
+  // Items the request names, not only touches with one word
+  const isNamed = new Set();
   // Words the focus already names explain the branch name and commits; they don't point to other items
   const focusWords = new Set(focusIds.filter((id) => items.has(id)).flatMap((id) => words(items.get(id).name)));
   for (const it of items.values()) {
-    for (const p of it.paths) if (s.changed.has(p)) add(it.id, 4, `changes ${p}`, true);
+    for (const p of it.paths) if (s.changed.has(p)) add(it.id, 4, `changes ${p}`, isTelling(p) ? 'evidence' : true);
     const shown = (w) => it.name.split(/[^A-Za-z]+/).find((t) => words(t)[0] === w)?.toLowerCase() ?? w;
     for (const w of new Set(words(it.name))) {
       const ownWord = focusWords.has(w) && !focusIds.includes(it.id);
@@ -410,6 +429,7 @@ function affinity({ prompt = '' } = {}) {
       // The whole name in the request is clear, even when each of its words is common in this ux.md
       const all = [...new Set(words(it.name))];
       const whole = all.length >= 2 && all.every((w) => promptWords.has(w)) && !all.every((w) => EVERYDAY.has(w));
+      if (whole || telling >= 2 || (it.id.startsWith('UP-') && all.length && all.every((w) => promptWords.has(w)))) isNamed.add(it.id);
       if (whole) add(it.id, 3, `request "${it.name}"`, 'prompt');
       else if (namesItem(it, matched)) add(it.id, points, `request "${matched.map(shown).join('", "')}"`, 'prompt');
     }
@@ -417,11 +437,17 @@ function affinity({ prompt = '' } = {}) {
     if (promptWords.size)
       for (const c of it.called ?? []) {
         const cw = [...new Set(words(c))];
-        if (cw.length && cw.every((w) => promptWords.has(w))) add(it.id, PROMPT_MIN * cw.length, `request "${c}"`, 'prompt');
+        if (!cw.length || !cw.every((w) => promptWords.has(w))) continue;
+        add(it.id, PROMPT_MIN * cw.length, `request "${c}"`, 'prompt');
+        if (cw.length >= 2 || it.id.startsWith('UP-')) isNamed.add(it.id);
       }
-    if (known && !known.has(it.id)) add(it.id, 5, 'added to ux.md on this branch', true);
-    if (promptIds.has(it.id) || (it.team && !it.prose && mentions(prompt, it.id))) add(it.id, FOCUS_SCORE, 'named in the request', 'prompt');
+    if (known && !known.has(it.id)) add(it.id, 5, ADDED, 'evidence');
+    if (promptIds.has(it.id) || (it.team && !it.prose && mentions(prompt, it.id))) {
+      add(it.id, FOCUS_SCORE, 'named in the request', 'prompt');
+      isNamed.add(it.id);
+    }
   }
+  for (const e of scores.values()) e.named = isNamed.has(e.id);
   return [...scores.values()].sort((a, b) => b.score - a.score);
 }
 
@@ -442,16 +468,18 @@ const focusReach = () => {
   return out;
 };
 
-// The scope: items outside the focus that the work itself points to
-const SCOPE_MIN = 2;
+// The scope: items outside the focus that the work itself points to - by changed files, never by a word in a name alone
 // More tasks or profiles outside the focus than one piece of work should carry (setting: "scopeLimit")
 const SCOPE_LIMIT = inv.scopeLimit ?? 2;
+// What the work is about shows in the conversation, never in the files: unrelated tasks share a page. Changed files
+// only help to choose the context (affinity)
+const ADDED = 'added to ux.md on this branch';
 function scope() {
   if (!focus || focus.backend) return [];
   const inFocus = new Set(focus.ids ?? []);
   const fr = focusReach();
   return affinity()
-    .filter((e) => !inFocus.has(e.id) && e.work >= SCOPE_MIN)
+    .filter((e) => !inFocus.has(e.id) && e.why.includes(ADDED))
     .map((e) => ({ ...e, beyond: [...reach(e.id)].filter((p) => !fr.has(p)) }));
 }
 
@@ -617,13 +645,12 @@ function introduction(already) {
   return {
     id: `p:intro${shown + 1}`,
     text: [
-      '- First, unless you did so in this conversation: ask for the role of the UX skill, before anything else. The person may not know that the skill exists, and sees only the dialog, not text written before it: so the question itself introduces the skill. Ask this question alone, with AskUserQuestion when available, header "UX skill", in these words:',
-      '  "This project has a UX skill installed. It helps you keep your users and their tasks in focus while you plan and build. Which role should it take in this session, if any?"',
+      '- Before you build something, unless you did so in this conversation: ask for the role of the UX skill, before any other question. The person may not know that the skill exists, and sees only the dialog, not text written before it: so the question itself introduces the skill. Ask this question alone, with AskUserQuestion when available, header "UX skill", in these words:',
+      `  "UX skill: Choose a role. This project has a UX skill installed. It helps you keep your users and their tasks in focus while you plan and build. Which role should it take in this session, if any?"`,
       `  - "Advisor${r.role === 'advisor' ? ' (Recommended)' : ''}" - Says who the work is for and what matters for the design, and asks when something is unclear`,
-      `  - "Coach${r.role === 'coach' ? ' (Recommended)' : ''}" - Like the advisor, and explains why it matters`,
       `  - "Note taker${r.role === 'note-taker' ? ' (Recommended)' : ''}" - Notes who the work is for, without asking questions`,
       `  - "None" - The skill stays silent in this session`,
-      `  ${SAVED} ${script} mode <advisor|coach|note-taker|off> --session ${session}\n  If the question is skipped, go on as ${ROLE_NAMES[r.role]}. Then ask for user and task, if they are open (below).`,
+      `  ${SAVED} ${script} mode <advisor|note-taker|off> --session ${session}\n  If the question is skipped, go on as ${ROLE_NAMES[r.role]}. Then ask for user and task, if they are open (below).`,
     ].join('\n'),
   };
 }
@@ -656,51 +683,102 @@ const tasksOf = (up) => [...neighbors(up)].filter((n) => n.startsWith('TK-') && 
 function likelyTasks(prompt = '') {
   const list = affinity({ prompt }).filter((e) => e.id.startsWith('TK-'));
   const asked = list.filter((e) => e.prompt >= PROMPT_MIN).sort((a, b) => b.prompt - a.prompt);
-  const worked = list.filter((e) => e.work >= 2 && !asked.includes(e));
+  const worked = list.filter((e) => e.evidence && !asked.includes(e));
   return [...new Set([...asked, ...worked].map((e) => e.id))];
 }
+// The next question of the start: what is still missing for the branch. A branch without anything set is a new branch
+const NOT_NOW = ['Not now', 'Goes on without it; the question comes back with the next commit'];
+const setOf = (kind) => (focus?.ids ?? []).filter((id) => id.startsWith(kind) && items.has(id));
+const isComplete = () => setOf('UP-').length > 0 && setOf('TK-').length > 0;
+const quoted = (ids, max = 3) => ids.slice(0, max).map((id) => (id.startsWith('TK-') ? `"${items.get(id).name}"` : items.get(id).name)).join(', ') + (ids.length > max ? ` and ${ids.length - max} more` : '');
 function userQuestion(hints, prompt = '') {
+  const tasks = setOf('TK-');
   const named = new Map(affinity({ prompt }).filter((e) => e.id.startsWith('UP-')).map((e) => [e.id, e.prompt]));
-  // Named in the request, then performing the likely tasks (the first counts most), then the profiles with most tasks
-  const points = (up) => (named.get(up) ?? 0) * 4 + hints.reduce((sum, t, i) => sum + (performers(t).includes(up) ? 6 / (i + 1) : 0), 0) + Math.min(tasksOf(up).length, 10) / 10;
-  const users = [...items.keys()].filter((id) => id.startsWith('UP-')).sort((a, b) => points(b) - points(a)).slice(0, LIST - 1);
+  // Whom the person's last branches were for: the best guess when nothing else points to a user
+  const recent = Object.values(readStore()).filter((f) => f.ids).sort((a, b) => String(b.set).localeCompare(String(a.set))).slice(0, 10);
+  const usual = (up) => (recent.length ? (3 * recent.filter((f) => f.ids.includes(up)).length) / recent.length : 0);
+  // A word of the branch name is no evidence, but good enough to suggest a user of that name
+  const hinted = (up) => (words(items.get(up).name).some((w) => wordsOfBranch().has(w) && wordWeight(w) > 0) ? 3 : 0);
+  // Named in the request, then performing the task of the branch and the likely tasks (the first counts most), then the profiles with most tasks
+  const points = (up) => (named.get(up) ?? 0) * 4 + [...tasks, ...hints].reduce((sum, t, i) => sum + (performers(t).includes(up) ? 6 / (i + 1) : 0), 0) + usual(up) + hinted(up) + Math.min(tasksOf(up).length, 10) / 10;
+  const users = [...items.keys()].filter((id) => id.startsWith('UP-')).sort((a, b) => points(b) - points(a)).slice(0, LIST - 2);
   // The list of tasks follows the answer, when the request is no longer at hand
   updateObligations((s) => ({ ...s, likely: hints.slice(0, 3) }));
   return [
-    '  "To get started, let\'s set the user and the task. Who is this work for?"',
-    ...users.map((id) => `  - "${items.get(id).name}" - ${(items.get(id).desc || 'user profile in ux.md').slice(0, 110)}`),
-    `  - "No users, technical work" - The skill stays silent on this branch`,
+    dialog(
+      role().role,
+      QUESTIONS.user,
+      tasks.length ? `who does "${items.get(tasks[0]).name}"?` : 'who is this for?',
+      [
+        ...users.map((id) => [items.get(id).name, (items.get(id).desc || 'user profile in ux.md').slice(0, 110)]),
+        ['No users, technical work', 'The skill stays silent on this branch'],
+        NOT_NOW,
+      ],
+    ),
     `  ${SAVED} ${self()} choose tasks <ID> (${users.map((id) => `${id} ${items.get(id).name}`).join(', ')}), or: set backend`,
     '  The free answer names another or a new user: look for a close match in ux.md first, otherwise offer to add it (ux-inventory skill), then run "choose tasks" with its ID.',
   ].join('\n');
 }
-function taskQuestion(up, hints) {
-  const own = tasksOf(up);
+function taskQuestion(ups, hints) {
+  const own = [...new Set(ups.flatMap(tasksOf))];
   const rank = (id) => (hints.includes(id) ? hints.indexOf(id) : hints.length + own.indexOf(id));
-  const list = own.sort((a, b) => rank(a) - rank(b)).slice(0, LIST);
+  const list = own.sort((a, b) => rank(a) - rank(b)).slice(0, LIST - 1);
   // Too few to choose from: fill up with what the request points to
   for (const id of [...hints, ...[...items.keys()].filter((k) => k.startsWith('TK-'))]) if (list.length < 2 && items.has(id) && !list.includes(id)) list.push(id);
   return [
-    `  "What does the ${items.get(up).name} want to do?"`,
-    ...list.map((id) => `  - "${items.get(id).name}" - ${(items.get(id).desc || 'task in ux.md').slice(0, 110)}`),
-    `  ${SAVED} ${self()} set ${up} <ID> (${list.map((id) => `${id} ${items.get(id).name}`).join(', ')})`,
+    dialog(role().role, QUESTIONS.task, `what ${ups.length > 1 ? 'do' : 'does'} ${quoted(ups)} want to do?`, [
+      ...list.map((id) => [items.get(id).name, (items.get(id).desc || 'task in ux.md').slice(0, 110)]),
+      NOT_NOW,
+    ]),
+    `  ${SAVED} ${self()} set ${ups.join(' ')} <ID> (${list.map((id) => `${id} ${items.get(id).name}`).join(', ')})`,
     '  The free answer names another or a new task: look for a close match in ux.md first, otherwise offer to add it (ux-inventory skill), then set it together with the user.',
   ].join('\n');
 }
-// The branch is set and a request looks like another task: the same kind of list, with the current task as one choice
-function changeQuestion(id) {
-  const now = (focus.ids ?? []).filter((n) => n.startsWith('TK-') && items.has(n));
-  const users = (focus.ids ?? []).filter((n) => n.startsWith('UP-') && performers(id).includes(n));
-  const names = now.map((n) => items.get(n).name).join('", "');
-  return [
-    '  "Which task is this request about?"',
-    `  - "${items.get(id).name}" - ${(items.get(id).desc || 'task in ux.md').slice(0, 110)}`,
-    ...(now.length ? [`  - "${now.length > 1 ? 'The tasks so far' : items.get(now[0]).name}" - As set for this branch${now.length > 1 ? `: "${names}"` : ''}`] : []),
-    `  - "${now.length > 1 ? 'All of them' : 'Both'}" - This branch serves ${now.length > 1 ? 'all of them' : 'both'}`,
-    `  ${SAVED} ${self()} followed by: set ${[...users, id].join(' ')} (the new task) | keep ${id} (as it is) | extend ${id} (both)`,
-  ].join('\n');
+const missingQuestion = (hints, prompt = '') => (setOf('UP-').length ? taskQuestion(setOf('UP-'), hints) : userQuestion(hints, prompt));
+const ask = () => `header "${speaker(role().role)}", names without IDs, the first choice marked "(Recommended)" only if it clearly fits the request. ${HOW_TO_ASK}`;
+
+// --- a user or task the branch isn't set for: found in the request or added during the work, answered once ---
+const eventOf = (id) => (id.startsWith('UP-') ? 'newUser' : 'newTask');
+const isAnswered = (id) => (focus?.ids ?? []).includes(id) || (readJson(obligationsFile)[branch]?.kept ?? []).includes(id);
+function detectedText(id) {
+  const strangers = id.startsWith('TK-') ? performers(id).filter((p) => !setOf('UP-').includes(p)) : [];
+  const reaches = strangers.length > 0 && strangers.length === performers(id).length;
+  return `${detectedDialog(role().role, eventOf(id), items.get(id).name, reaches ? quoted(strangers) : '')}\n  ${SAVED} ${self()} cover <add|switch|no> ${id}`;
 }
-const ask = () => `with AskUserQuestion when available, header "${speaker(role().role)}", in these words, names without IDs, the first choice marked "(Recommended)" only if it clearly fits the request`;
+// Found at a commit, one question at a time; an unanswered one is offered twice, then it stays in the listing only
+const OFFERS = 2;
+const JUST_NOW = 300; // seconds
+const waiting = () => (readJson(obligationsFile)[branch]?.waiting ?? []).filter((w) => w.why === 'added' && items.has(w.id) && !isAnswered(w.id) && (w.offered ?? 0) < OFFERS);
+function offerWaiting() {
+  const next = waiting()[0];
+  if (!next) return '';
+  updateObligations((s) => ({ ...s, waiting: s.waiting.map((w) => (w.id === next.id ? { ...w, offered: (w.offered ?? 0) + 1 } : w)) }));
+  return detectedText(next.id);
+}
+// After a switch the branch can lack a task: then it is asked next
+function missingAfter(id) {
+  const ids = readStore()[branch]?.ids ?? [];
+  if (!id.startsWith('UP-') || ids.some((x) => x.startsWith('TK-'))) return '';
+  return `Saved. Ask next, ${ask()}\n${taskQuestion(ids.filter((x) => x.startsWith('UP-')), readJson(obligationsFile)[branch]?.likely ?? [])}`;
+}
+// The answer: Add takes it in, Switch replaces the items of its kind, No is final for the branch.
+// A task nobody on the branch does brings its users along, so no second question is needed for them.
+function cover(how, id) {
+  const label = items.get(id).name;
+  if (how === 'no') {
+    updateObligations((s) => ({ ...s, kept: [...new Set([...(s.kept ?? []), id])] }));
+    return `The branch stays as it is; "${label}" doesn't come up again on it.`;
+  }
+  const data = readStore();
+  const before = data[branch]?.ids ?? [];
+  const kind = id.slice(0, 3);
+  let ids = how === 'add' ? [...before, id] : [id, ...before.filter((x) => !x.startsWith(kind) && neighbors(id).has(x))];
+  if (kind === 'TK-' && !performers(id).some((p) => ids.includes(p))) ids = [...ids, ...performers(id)];
+  data[branch] = { known: [...items.keys()], ...data[branch], ids: [...new Set(ids)], set: today() };
+  delete data[branch].backend;
+  writeStore(data);
+  return `UX focus on branch ${branch}: ${describe(data[branch])}`;
+}
 
 function planningText(prompt, already, hasItems) {
   const state = readJson(obligationsFile)[branch] ?? {};
@@ -713,40 +791,54 @@ function planningText(prompt, already, hasItems) {
   const intro = substantial ? introduction(already) : null;
   if (intro) ids.push(intro.id);
   const inFocus = new Set(focus?.ids ?? []);
-  // Only an answer ends a question, not that it was asked: "keep" records that the branch stays as it is
+  // Only an answer ends a question, not that it was asked: "No" records that the branch stays as it is
   const kept = new Set(state.kept ?? []);
   const likely = likelyTasks(prompt);
-  const topic = affinity({ prompt }).filter((e) => e.id.startsWith('TK-') && e.prompt >= PROMPT_MIN).sort((a, b) => b.prompt - a.prompt)[0];
-  const other = focus && topic && !inFocus.has(topic.id) && !already.has(`p:${topic.id}`) && !kept.has(topic.id);
+  const pointed = affinity({ prompt }).filter((e) => e.prompt >= PROMPT_MIN).sort((a, b) => b.prompt - a.prompt);
+  const topic = pointed.find((e) => e.id.startsWith('TK-'));
+  // Another user or task counts only when the request names it - one matching word is no evidence. A task says more than a user
+  const isOther = (e) => e.named && !inFocus.has(e.id) && !already.has(`p:${e.id}`) && !kept.has(e.id);
+  const other = focus && (pointed.find((e) => e.id.startsWith('TK-') && isOther(e)) ?? pointed.find((e) => e.id.startsWith('UP-') && isOther(e)));
   // Set means a user and a task; with one of them missing, start from the beginning
-  const complete = ['UP-', 'TK-'].every((kind) => [...inFocus].some((id) => id.startsWith(kind)));
-  const start = !complete && !state.declined?.focus;
+  const complete = isComplete();
+  // "Not now" holds for the session, until a commit
+  const start = !complete && !state.declined?.focus && !(session && state.later === session);
   if (start && substantial && asked < FOCUS_REMINDERS) {
     lines.push(
       current === 'note-taker'
         ? `- User and task aren't set for this branch${focus ? ' completely' : ''}: infer them now, before planning, and store them as an assumption (${self()} set <IDs> --inferred). Say in the block below what you assumed.`
-        : `- User and task aren't set for this branch${focus ? ' completely' : ''}. After the role is clear and before planning, unless you did so in this conversation, ask ${ask()}; the answer brings the list of tasks to ask next. If a question is skipped, go on with your best assumption and say so.\n${userQuestion(likely, prompt)}`,
+        : `- User and task aren't set for this branch${focus ? ' completely' : ''}. After the role is clear and before you build, unless you did so in this conversation, ask, ${ask()} The answer brings what to ask next. If a question is skipped, go on with your best assumption and say so.\n${missingQuestion(likely, prompt)}`,
     );
     ids.push(`p:focus${asked + 1}`);
-    if (other) ids.push(`p:${topic.id}`);
-  } else if (other) {
+    if (other) ids.push(`p:${other.id}`);
+  } else if (other && complete) {
     // The request points to another task than the branch: say it now, while the direction is still open
     lines.push(
       current === 'note-taker'
-        ? `- It may be about ${label(topic.id)}, not the task of this branch (${describe(focus)}). If it is, say so in the block below and note it for the PR.`
-        : `- It may be about ${label(topic.id)}, not the task of this branch (${describe(focus)}). If the request only mentions the words, ignore this. If it is about it, ask before planning, ${ask()}:\n${changeQuestion(topic.id)}`,
+        ? `- The request names ${label(other.id)}, which the branch is not set for (${describe(focus)}). If only the words match, ignore this. If the work itself goes there, end with the block that it was added to the branch.`
+        : `- The request names ${label(other.id)}, which the branch is not set for (${describe(focus)}). If only the words match, ignore this without a comment. If the work itself goes there, ask${intro ? ' - in the next answer, when you ask for the role in this one' : ''}, ${ask()}\n${detectedText(other.id)}`,
     );
-    ids.push(`p:${topic.id}`);
+    ids.push(`p:${other.id}`);
   } else if (complete && substantial && !already.has('p:open')) {
     lines.push(`- User and task are set for this branch (${describe(focus)}): don't ask again. Add "Tell me if that changes." after them in the block, once in this conversation.`);
+  }
+  // What a commit found and nobody answered yet; never next to another question
+  if (complete && !other && !intro && current !== 'note-taker') {
+    const open = offerWaiting();
+    if (open) lines.push(`- Still open since the last commit, unless you asked it in this conversation. Ask, ${ask()}\n${open}`);
   }
   const subjects = topic ? [topic.id] : (focus?.ids ?? []).filter((id) => id.startsWith('TK-') && items.has(id));
   const fresh = [];
   for (const id of subjects) for (const e of keepInMind(id, already)) if (fresh.length < MIND_CAP && !fresh.some((x) => x.id === e.id)) fresh.push(e);
-  if (!lines.length && !intro && !hasItems && (already.has('p:open') || !substantial)) return { text: '', ids: [] };
+  // The go-ahead to build is often short ("yes, build it"), so what is due stays in sight until it was given
+  const isDue = !advised(turnState(session)) && !state.declined?.focus;
+  if (!lines.length && !intro && !hasItems && (already.has('p:open') || !substantial))
+    return already.has('p:open') && isDue
+      ? { text: `${speaker(current)}: not said yet whom this work is for. If you build something users experience now, open the answer with the block.`, ids: [] }
+      : { text: '', ids: [] };
   // The full wording once; later it is in the conversation already
   const how = already.has('p:open')
-    ? `- For a new topic, the same block again, starting with ${signature(current)}, and "How your users shaped this" at the end.`
+    ? `- For a new topic, the same block again, starting with "${headline(current, 'before', '<name>')}", and "${BLOCKS.after}" at the end.`
     : planningShape(current);
   if (!already.has('p:open')) ids.push('p:open');
   // Who performs a task stands in ux.md; the answer should name them instead of guessing
@@ -762,7 +854,7 @@ function planningText(prompt, already, hasItems) {
     ids.push(...fresh.map((e) => e.id));
   }
   return {
-    text: [`${speaker(current)} - only if this request plans, designs or changes something users experience; otherwise skip it silently:`, ...(intro ? [intro.text] : []), how, ...lines].join('\n'),
+    text: [`${speaker(current)} - when to speak stands in the rules of the session start; the person decides it, by the role:`, ...(intro ? [intro.text] : []), how, ...lines].join('\n'),
     ids,
   };
 }
@@ -776,6 +868,93 @@ function remember(session, ids, startOver = false) {
   data[session] = [...new Set([...(startOver ? [] : data[session] ?? []), ...ids])];
   const keep = Object.keys(data).slice(-30);
   writeJson(injectedFile, Object.fromEntries(keep.map((k) => [k, data[k]])));
+}
+
+// --- one turn: the state of ux.md and the time at the request, to see after the answer what happened in between ---
+const turnsFile = path.join(os.homedir(), '.claude', 'projects', key, 'ux-turns.json');
+const turnState = (sid) => (sid ? readJson(turnsFile)[sid] ?? {} : {});
+const saveTurn = (sid, data) => writeJson(turnsFile, Object.fromEntries(Object.entries({ ...readJson(turnsFile), [sid]: data }).slice(-30)));
+const contentOf = (it) => createHash('sha1').update(JSON.stringify([it.name, it.desc, it.block])).digest('hex').slice(0, 12);
+const contents = () => Object.fromEntries([...items.values()].map((it) => [it.id, contentOf(it)]));
+// Whom the work is for is said once for the users and tasks of a branch; a shift makes it due again
+const topicKey = () => `${branch}|${[...(focus?.ids ?? [])].sort().join()}`;
+const advised = (turn) => (turn.advised ?? []).includes(topicKey());
+function startTurn(sid) {
+  const { advised = [], warned = [], owed = '' } = turnState(sid);
+  saveTurn(sid, { at: Date.now(), items: contents(), advised, warned });
+  return owed;
+}
+// Everything the model wrote since the last request; the hook itself brings only the last message
+const TRANSCRIPT_TAIL = 4e6;
+function answerOf({ transcript_path: file, last_assistant_message: last = '' }) {
+  const texts = [];
+  try {
+    const { size } = fs.statSync(file);
+    const from = Math.max(0, size - TRANSCRIPT_TAIL);
+    const buffer = Buffer.alloc(size - from);
+    const fd = fs.openSync(file, 'r');
+    fs.readSync(fd, buffer, 0, buffer.length, from);
+    fs.closeSync(fd);
+    const since = turnState(session).at ?? 0;
+    for (const line of buffer.toString('utf8').split('\n')) {
+      if (!line.includes('"assistant"')) continue;
+      try {
+        const e = JSON.parse(line);
+        if (e.type !== 'assistant' || e.isSidechain || Date.parse(e.timestamp) < since) continue;
+        for (const c of e.message?.content ?? []) if (c.type === 'text') texts.push(c.text);
+      } catch {}
+    }
+  } catch {}
+  return [...texts, last].join('\n');
+}
+// Files of this turn in places ux.md cites as evidence: what users experience, as far as the skill knows it
+function builtFor(since) {
+  const cited = new Set([...items.values()].flatMap((it) => codePaths(it)));
+  const dirs = new Set([...cited].map((p) => path.posix.dirname(p)));
+  const changed = [git('diff', '--name-only', 'HEAD'), git('ls-files', '--others', '--exclude-standard'), git('log', `--since=${Math.floor(since / 1000)}`, '--name-only', '--format=')];
+  return [...new Set(changed.join('\n').split('\n').filter(Boolean))].filter((f) => {
+    if (!(cited.has(f) || dirs.has(path.posix.dirname(f))) || /\.(test|spec)\.|__tests__|\.d\.ts$|\.(md|mdx|txt)$/i.test(f)) return false;
+    try { return fs.statSync(path.join(dir, f)).mtimeMs >= since; } catch { return false; }
+  });
+}
+const NOTED_LIST = 4;
+// A line of the skill's block that says what was written
+const SHOWN = /^>.*\b(?:Captured|Changed|Removed|Added (?:Detail|User|Task|Goal|Pain Point|Requirement))\b/im;
+function endTurn(answer) {
+  const turn = turnState(session);
+  if (!turn.at || isOff() || focus?.backend) return '';
+  const name = speaker(role().role);
+  const out = [];
+  let owed = '';
+  const noted = Object.entries(contents()).filter(([id, content]) => turn.items[id] !== content).map(([id]) => id);
+  if (noted.length) {
+    const list = noted.slice(0, NOTED_LIST).map((id) => `"${items.get(id).name}"${turn.items[id] ? '' : ' (new)'}`).join(', ');
+    if (!SHOWN.test(answer)) owed = `${list}${noted.length > NOTED_LIST ? ` and ${noted.length - NOTED_LIST} more` : ''}`;
+    if (owed) out.push(`${name}: Captured without telling you: ${owed}`);
+  }
+  const key = topicKey();
+  const isAdvised = advised(turn) || (/UX (Note Taker|Advisor|Coach)/i.test(answer) && /Who this is for/i.test(answer));
+  const isMissing = !isAdvised && !!focus?.ids?.length && !(turn.warned ?? []).includes(key) && builtFor(turn.at).length > 0;
+  if (isMissing) out.push(`${name}: User not named. Something your users see was changed, but the answer did not say whom it is for. You can ask: "What does the ${name} say?"`);
+  // What the note taker added to the branch; only names ux.md knows, and only what the branch doesn't have yet. The other roles ask
+  const inFocus = new Set(focus?.ids ?? []);
+  const names = new Set([...answer.matchAll(/Added (?:User|Task) to Branch: ["“„](.+?)["”“]/gi)].map((m) => m[1].trim().toLowerCase()));
+  const shifted = !focus?.ids ? [] : [...items.values()].filter((it) => /^(UP|TK)-/.test(it.id) && names.has(it.name.toLowerCase()) && !inFocus.has(it.id)).map((it) => it.id);
+  if (shifted.length) {
+    const data = readStore();
+    data[branch].ids = [...data[branch].ids, ...shifted];
+    writeStore(data);
+  }
+  if (noted.length || shifted.length)
+    updateObligations((s) => ({ ...s, noted: [...new Set([...(s.noted ?? []), ...noted])], shifted: [...new Set([...(s.shifted ?? []), ...shifted])] }));
+  saveTurn(session, {
+    ...turn,
+    owed,
+    items: contents(),
+    advised: [...(turn.advised ?? []), ...(isAdvised && !advised(turn) ? [key] : [])].slice(-20),
+    warned: [...(turn.warned ?? []), ...(isMissing ? [key] : [])].slice(-20),
+  });
+  return out.join('\n');
 }
 
 // --- the context log: what the plugin added, when, on which branch - local, never committed, 90 days ---
@@ -872,56 +1051,6 @@ function costObservation(g, p30, branches, last30) {
   return null;
 }
 
-// --- the HCD glossary: terms the coach explains when a request uses them ---
-const glossaryFile = new URL('../knowledge/glossary.md', import.meta.url);
-function glossary() {
-  let text = '';
-  try { text = fs.readFileSync(glossaryFile, 'utf8'); } catch { return []; }
-  const entries = [];
-  let cur = null;
-  for (const line of text.split(/\r?\n/)) {
-    const m = line.match(/^- \*\*(.+?)\*\* - (.+?) · (.+)$/);
-    if (m) { cur = { term: m[1], text: m[2], source: m[3], match: [] }; entries.push(cur); continue; }
-    const mt = line.match(/^\s+- match:\s*(.+)$/);
-    if (mt && cur) cur.match = mt[1].split(',').map((p) => norm(p)).filter(Boolean);
-    else if (!/^\s/.test(line)) cur = null;
-  }
-  return entries;
-}
-const norm = (t) => ` ${t.toLowerCase().replace(/[^a-z0-9-]+/g, ' ').trim()} `;
-const termsIn = (text) => {
-  const t = norm(text);
-  // The most specific phrase wins: "usability test" means the test, not usability
-  const hits = glossary()
-    .map((e) => ({ e, p: e.match.filter((p) => p.trim() && t.includes(p)).sort((a, b) => b.length - a.length)[0] }))
-    .filter((h) => h.p)
-    .sort((a, b) => b.p.length - a.p.length);
-  const taken = [];
-  for (const h of hits) if (!taken.some((x) => x.p.includes(h.p))) taken.push(h);
-  return taken.map((h) => h.e);
-};
-// The coach explains a term once per session, and stops after the person has used it three times by themselves
-const TERM_FADE = 3;
-function glossaryText(prompt, already) {
-  if (role().role !== 'coach') return { text: '', ids: [] };
-  const data = readJson(engagementFile);
-  const terms = data.terms ?? {};
-  const found = termsIn(prompt);
-  let changed = false;
-  for (const e of found) if (terms[e.term]?.explained && !already.has(`g:${e.term}`)) { terms[e.term].used = (terms[e.term].used ?? 0) + 1; changed = true; }
-  const fresh = found.filter((e) => !already.has(`g:${e.term}`) && (terms[e.term]?.used ?? 0) < TERM_FADE).slice(0, 2);
-  for (const e of fresh) { terms[e.term] = { ...(terms[e.term] ?? {}), explained: today() }; changed = true; }
-  if (changed) writeJson(engagementFile, { ...data, terms });
-  if (!fresh.length) return { text: '', ids: [] };
-  return {
-    text: [
-      'Terms of human-centered design in this request (from the HCD glossary). As coach, where it helps the work, explain the term in a sentence in your own words - not as a lecture, and not when the person clearly knows it:',
-      ...fresh.map((e) => `- ${e.term} - ${e.text} · ${e.source}`),
-    ].join('\n'),
-    ids: fresh.map((e) => `g:${e.term}`),
-  };
-}
-
 const describe = (focus) =>
   focus.backend
     ? 'backend - no user focus'
@@ -934,11 +1063,12 @@ function obligations() {
   const state = readJson(obligationsFile)[branch] ?? {};
   const declined = state.declined ?? {};
   const open = [];
-  if (!focus) {
+  if (!focus || (!focus.backend && !isComplete())) {
     const base = baseCommit();
     const commits = base ? Number(git('rev-list', '--count', `${base}..HEAD`) || 0) : 0;
     if (commits > 0) open.push('focus');
-  } else if (focus.inferred) open.push('confirm');
+  }
+  if (focus?.inferred) open.push('confirm');
   return {
     open: open.filter((id) => !declined[id]),
     declined: Object.entries(declined).map(([id, d]) => ({ id, ...d })),
@@ -951,6 +1081,71 @@ const updateObligations = (change) => {
   writeJson(obligationsFile, data);
 };
 
+// --- the reader: a small model that follows the conversation and collects what ux.md doesn't know yet (reader.mjs) ---
+const reader = createReader({ file: path.join(os.homedir(), '.claude', 'projects', key, 'ux-reader.json'), items, branch });
+const isReading = () => readJson(engagementFile).reader !== 'off' && !isOff() && !focus?.backend;
+const coverage = createCoverage({ reader, items, dir, git, base: baseCommit, focusTasks: () => setOf('TK-') });
+const coverageFile = path.join(os.homedir(), '.claude', 'projects', key, 'ux-transcripts.json');
+// Coverage by user belongs into the description of a pull request, and only there: when one is due, not at each commit
+function prHint(sid) {
+  if (!isCovering() || !setOf('UP-').length || SHARED_BRANCH.test(branch) || !transcript) return '';
+  const head = git('rev-parse', 'HEAD');
+  if (!head || baseCommit() === head || reader.view().prHint === head) return '';
+  reader.edit((l) => { l.prHint = head; });
+  writeJson(coverageFile, Object.fromEntries(Object.entries({ ...readJson(coverageFile), [sid ?? 'last']: transcript, last: transcript }).slice(-30)));
+  return `UX coverage: when you write the description of a pull request for this branch, now or later, it gets a section "Coverage by user". Run for it: ${self()} coverage users --project "${dir}" --session ${sid ?? 'last'}`;
+}
+const isCovering = () => isReading() && readJson(engagementFile).coverage !== 'off';
+const LIST_AT = 5; // new users and tasks that make the list due before a commit
+const PER_QUESTION = 3;
+const NONE = 'None of these';
+// What the reader found: one line per new user or task, and the list with everything as one dialog the person picks from
+function readerText({ mayAsk = true, isReply = false } = {}) {
+  const current = role().role;
+  const out = [];
+  const told = isReply ? reader.takeAnnounced() : [];
+  if (told.length) out.push(`The person was told that these go to the records. If their message says no to one, leave it out, and if it changes one, write it their way. ${toWrite(told, false)}`);
+  const fresh = reader.untold();
+  if (fresh.length) {
+    const block = inform(current, fresh.slice(0, NOTED_LIST).map((f) => `Noticed ${KIND_NAMES[f.kind]}: "${f.name}"${f.open ? ' (not built yet)' : ''}`), 'Nothing to do now. I ask later whether to capture it.');
+    out.push(`The UX reader found something new in the conversation. End this answer with this quote block, in these words; if an entry is plainly wrong, leave it out. Write nothing to ux.md for them yet${fresh.length > NOTED_LIST ? `; ${fresh.length - NOTED_LIST} more are on the list` : ''}:\n${block}`);
+  }
+  const offer = mayAsk ? reader.toOffer(session, { many: LIST_AT, offers: OFFERS }) : [];
+  if (!offer.length) return out.join('\n\n');
+  const short = (t) => (t.length > 200 ? `${t.slice(0, 197).replace(/\s+\S*$/, '')}...` : t);
+  if (current === 'note-taker') {
+    reader.take(offer.map((f) => f.name));
+    out.push(`${toWrite(offer)} Mark them implicit, as assumptions. Then end the answer with one block: \n${inform(current, `${CAPTURED} (assumed)`)}`);
+    return out.join('\n\n');
+  }
+  // A detail of an entry that exists is no decision, so it needs no question; a new entry is one
+  const sure = offer.filter((f) => f.existing);
+  if (sure.length) {
+    reader.announce(sure.map((f) => f.name));
+    out.push(`End this answer with this quote block, in these words, before any dialog. Do not write them to ux.md yet, that comes with the next message:\n${inform(current, sure.map((f) => `Add Detail to ${entry(f.existing)}: ${short(f.evidence)}`), 'I do this with your next message. Say no to leave something out.')}`);
+  }
+  const chunks = [];
+  for (const kind of Object.keys(KIND_NAMES)) {
+    const own = offer.filter((f) => !f.existing && f.kind === kind);
+    for (let i = 0; i < own.length; i += PER_QUESTION) chunks.push({ kind, part: own.length > PER_QUESTION ? ` (${i / PER_QUESTION + 1} of ${Math.ceil(own.length / PER_QUESTION)})` : '', own: own.slice(i, i + PER_QUESTION) });
+  }
+  const asked = chunks.slice(0, 4);
+  if (!asked.length) return out.join('\n\n');
+  reader.markOffered(asked.flatMap((c) => c.own.map((f) => f.name)));
+  out.push(`The list for ux.md is due. Ask it as the last step of this answer, in one AskUserQuestion with ${asked.length} question${asked.length > 1 ? 's' : ''}, multiSelect for those that ask "which ones?", header "${speaker(current)}", in exactly these words and with these choices. If you ask the person something yourself in this answer, leave this out:\n${asked
+    .map(({ kind, part, own }) =>
+      own.length === 1
+        ? dialog(current, `${capture(kind)}${part}`, `"${own[0].name}"?`, [['Yes', short(own[0].evidence)], ['No', "I leave it out and won't ask again on this branch"]])
+        : dialog(current, `${capture(kind, true)}${part}`, 'which ones?', [...own.map((f) => [f.name, short(f.evidence)]), [NONE, "I leave them out and won't ask again on this branch"]]),
+    )
+    .join('\n')}\nThe answer is saved by itself, and the result says what to write.`);
+  return out.join('\n\n');
+}
+// An entry as the person reads it: its kind and its name
+const ENTRY_KINDS = { UP: 'User', TK: 'Task', GL: 'Goal', PP: 'Pain Point', JR: 'Journey', TO: 'Task Object' };
+const entry = (id) => `${ENTRY_KINDS[id.slice(0, 2)] ?? 'Entry'} "${items.get(id).name}"`;
+const toWrite = (list, isTold = true) => `Write these to ux.md now (ux-inventory skill: look for a close match first, evidence "user, chat ${today()}", in the language of the users):\n${list.map((f) => `- ${f.kind}: ${f.name} - ${f.evidence}${f.existing ? ` (adds to ${label(f.existing)})` : ''}`).join('\n')}\n${isTold ? '' : `Then end the answer with this block, without what they refused:\n${inform(role().role, list.map((f) => (f.existing ? `Added Detail to ${entry(f.existing)}` : `Captured ${KIND_NAMES[f.kind]}: "${f.name}"`)))}`}`;
+
 // Role reflection: does the role fit the person's recent answers, or is another one worth offering?
 function reflection() {
   const { role: current } = role();
@@ -962,9 +1157,7 @@ function reflection() {
   }
   if (current === 'advisor') {
     if ((n.declined ?? 0) >= 3) return offer('note-taker', 'you declined several questions lately - I could take the notes and you confirm them at the PR');
-    if ((n['asked-why'] ?? 0) + (n['new-to-area'] ?? 0) >= 2) return offer('coach', 'you asked why, or worked on profiles and tasks new to you - I could explain as we go');
   }
-  if (current === 'coach' && habits().focus) return offer('advisor', 'you name the focus by yourself now - the habit is there');
   return { current, to: null, why: null };
 }
 
@@ -984,9 +1177,7 @@ switch (mode) {
   }
   case 'status': {
     const r = role();
-    const roleLine = isOff() ? 'Role of the UX skill: off for this session.' : `Role of the UX skill: ${ROLE_NAMES[r.role]} (${r.from}).${
-      r.role === 'coach' && habits().focus ? ' The person names the focus by themselves: no more explaining the focus.' : ''
-    }`;
+    const roleLine = isOff() ? 'Role of the UX skill: off for this session.' : `Role of the UX skill: ${ROLE_NAMES[r.role]} (${r.from}).`;
     const ob = obligations();
     const obLine = ob.open.length ? `Open obligations: ${ob.open.map((id) => OBLIGATIONS[id]).join('; ')}.` : '';
     if (focus) {
@@ -1071,7 +1262,7 @@ switch (mode) {
       // Coverage: per profile from ux.md (tier 1), from profile briefs (tier 2), and for the tasks this branch is about
       const branchTasks = focus?.backend
         ? []
-        : affinity().filter((e) => e.id.startsWith('TK-') && (e.score >= FOCUS_SCORE || e.work >= SCOPE_MIN)).slice(0, 8);
+        : affinity().filter((e) => e.id.startsWith('TK-') && (e.score >= FOCUS_SCORE || e.evidence)).slice(0, 8);
       out.coverage = {
         profiles: profileCoverage(),
         briefs: briefCoverage(),
@@ -1127,56 +1318,120 @@ switch (mode) {
     let input = {};
     try { input = JSON.parse(fs.readFileSync(0, 'utf8').replace(/^﻿/, '') || '{}'); } catch {}
     const sid = input.session_id;
+    session = session ?? sid ?? null;
     const answers = input.tool_response?.answers ?? input.tool_input?.answers ?? {};
     const plain = (s) => String(s ?? '').replace(/\s*\(recommended\)\s*$/i, '').trim().toLowerCase();
-    const named = (kind, name) => [...items.values()].find((it) => it.id.startsWith(kind) && plain(it.name) === plain(name))?.id;
+    // The whole name, or one side of a name with a slash, such as "Product Owner" of "Product Owner / Product Manager", if only one item has it
+    const named = (kind, name) => {
+      const own = [...items.values()].filter((it) => it.id.startsWith(kind));
+      // Hyphens and other signs make no difference
+      const same = (a) => plain(a).replace(/[^\p{L}\p{N}]+/gu, ' ').trim() === plain(name).replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+      const parts = own.filter((it) => it.name.split(/\s+\/\s+/).some(same));
+      return (own.find((it) => same(it.name)) ?? (parts.length === 1 ? parts[0] : null))?.id;
+    };
     const run = (...a) => {
       try {
         return execFileSync(process.execPath, [process.argv[1], ...a, '--project', dir, ...(sid && !a.includes('--session') ? ['--session', sid] : [])], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
       } catch { return ''; }
     };
     const saved = 'Saved, no command needed. Confirm it in half a sentence at most, without IDs, and go on with the request.';
-    const open = (what) => `Nothing is saved yet: "${what}" is none of the choices. Look for a close match in ux.md, otherwise offer to add it (ux-inventory skill); then go on with its ID.`;
+    const open = (what) => `Nothing is saved yet: "${what}" is none of the choices. Look for a close match in ux.md, otherwise add it in the person's own words, as they named it themselves (ux-inventory skill); then go on with its ID.`;
+    const captured = (taken) => `Then end the answer with this block:\n${inform(role().role, taken.map((f) => `Captured ${KIND_NAMES[f.kind]}: "${f.name}"`))}`;
     const out = [];
     for (const q of input.tool_input?.questions ?? []) {
       const answer = answers[q.question];
       if (!answer || typeof answer !== 'string') continue;
       const a = plain(answer);
-      const task = /^what does the (.+) want to do\?$/i.exec(q.question.trim());
+      // Recognized by its first words
+      const told = q.question.trim().replace(/^UX (?:skill|Advisor|Coach|Note Taker)\s*:\s*/i, '').replace(/[“”„]/g, '"');
+      const kind = questionKind(told);
+      const rest = kind ? told.slice(told.indexOf(':') + 1) : '';
+      const is = (...keys) => keys.includes(kind);
+      // The first item named in quotes
+      const about = (prefix) => [...items.values()].filter((it) => it.id.startsWith(prefix) && rest.toLowerCase().includes(`"${it.name.toLowerCase()}"`)).sort((x, y) => rest.toLowerCase().indexOf(`"${x.name.toLowerCase()}"`) - rest.toLowerCase().indexOf(`"${y.name.toLowerCase()}"`))[0]?.id;
+      const later = () => {
+        updateObligations((s) => ({ ...s, later: sid }));
+        return 'Not now: nothing is set, and the question comes back with the next commit. Go on with the request without a comment; name your best assumption in the block.';
+      };
       if (/which role should it take in this session/i.test(q.question)) {
-        const wanted = { advisor: 'advisor', coach: 'coach', 'note taker': 'note-taker', none: 'off' }[a.replace(/^ux /, '')];
+        const wanted = { advisor: 'advisor', coach: 'advisor', 'note taker': 'note-taker', none: 'off' }[a.replace(/^ux /, '')];
         if (wanted && input.session_id) out.push(run('mode', wanted, '--session', input.session_id));
-      } else if (/who is this work for\?$/i.test(q.question.trim())) {
+      } else if (is('branch', 'user')) {
         const up = named('UP-', a);
         const hints = (readJson(obligationsFile)[branch]?.likely ?? []).join(',');
-        if (a === 'no users, technical work') out.push(run('set', 'backend') && `The branch is set as technical work: the UX skill stays silent on it. ${saved}`);
+        if (a === 'not now') out.push(later());
+        else if (a === 'no users, technical work') out.push(run('set', 'backend') && `The branch is set as technical work: the UX skill stays silent on it. ${saved}`);
         else if (up) out.push(run('choose', 'tasks', up, ...(hints ? ['--hint', hints] : [])));
         else out.push(open(answer));
-      } else if (task) {
-        const up = named('UP-', task[1]);
+      } else if (is('task')) {
+        const ups = setOf('UP-');
         const tk = named('TK-', a);
-        if (up && tk) out.push(run('set', up, tk) && `User and task are set for this branch. ${saved}`);
-        else out.push(open(answer) + (up ? ` Set it together with the user (${up}).` : ''));
-      } else if (/^which task is this request about\?$/i.test(q.question.trim())) {
-        // The new task is the choice the branch doesn't have yet
-        const current = new Set(readStore()[branch]?.ids ?? []);
-        const fresh = (q.options ?? []).map((o) => named('TK-', o.label)).find((id) => id && !current.has(id));
-        const tk = named('TK-', a);
-        if (fresh && tk === fresh) {
-          const users = [...current].filter((id) => id.startsWith('UP-') && performers(fresh).includes(id));
-          out.push(run('set', ...users, fresh) && `The branch is now for this task. ${saved}`);
-          if (!users.length) out.push(run('choose', 'users', '--hint', fresh));
-        } else if (fresh && ['both', 'all of them'].includes(a)) out.push(run('extend', fresh) && `The branch serves both tasks. ${saved}`);
-        else if (fresh && (a === 'the tasks so far' || current.has(tk))) out.push(run('keep', fresh) && `The branch stays as it is. ${saved}`);
-        else out.push(open(answer));
+        if (a === 'not now') out.push(later());
+        else if (ups.length && tk) out.push(run('set', ...ups, tk) && `User and task are set for this branch. ${saved}`);
+        else out.push(open(answer) + (ups.length ? ` Set it together with the user (${ups.join(' ')}).` : ''));
+      } else if (is('newUser', 'newTask')) {
+        const id = about(is('newUser') ? 'UP-' : 'TK-');
+        const how = { 'add it too': 'add', 'switch to it': 'switch', neither: 'no', 'yes, too': 'add', 'yes, only this one': 'switch', no: 'no' }[a];
+        if (id && how) {
+          const result = cover(how, id);
+          const missing = how !== 'no' && missingAfter(id);
+          out.push(missing || `${result} ${saved}`);
+        } else if (id) out.push(`Nothing is saved yet: the person answered in their own words, "${answer}". Do what they say with: ${self()} cover <add|switch|no> ${id}`);
+        else out.push(open(/"([^"]+)"/.exec(rest)?.[1] ?? ''));
+      } else if (is('assumed')) {
+        if (a === 'yes') out.push(run('confirm') && `The assumption is confirmed. ${saved}`);
+        else if (a === 'no') {
+          run('clear');
+          out.push(run('choose', 'users'));
+        } else out.push(`Nothing is saved yet: the person answered in their own words, "${answer}". Set what they say with: ${self()} set <IDs>`);
+      } else if (is('research')) {
+        const id = about('TK-');
+        if (a === 'prepare research' && id) out.push(`Go on with the handoff for ${label(id)}: the research skill (/ux:research ${id}).`);
+        else if (a === 'not for me') out.push(run('research', 'off') && `Research is switched off for this person. ${saved} Say how to switch it on again: /ux:research on.`);
+        else if (a === 'not now') out.push('Not now: do not offer it again in this session. Go on without a comment.');
+      } else if (is('list')) {
+        // Picked goes to ux.md, the rest of what was offered in this question stays out for good
+        const offered = (q.options ?? []).map((o) => o.label).filter((l) => l !== NONE);
+        const left = [];
+        let given = answer;
+        // The longest names first, as a name can be part of another
+        const picked = [...offered].sort((x, y) => y.length - x.length).filter((l) => given.includes(l) && ((given = given.replace(l, '')), true));
+        if (!picked.length && a !== plain(NONE)) { out.push(`Nothing is saved yet: the person answered in their own words, "${answer}". Do what they say.`); continue; }
+        for (const l of offered) if (!picked.includes(l)) left.push(l);
+        reader.refuse(left);
+        const taken = reader.take(picked);
+        out.push(taken.length ? `${toWrite(taken)}${captured(taken)}${given.replace(NONE, '').replace(/[,\s]/g, '') ? ` The person also said: "${answer}".` : ''}` : 'They stay out of ux.md and do not come up again. Go on without a comment.');
+      } else if (is('capture')) {
+        // One entry: from the reader's list, or what a commit brought, which only the question names
+        const name = /"([^"]+)"/.exec(rest)?.[1] ?? '';
+        if (a === 'yes') {
+          const taken = reader.take([name]);
+          out.push(taken.length ? `${toWrite(taken)}${captured(taken)}` : `Add "${name}" to ux.md now (ux-inventory skill), and end the answer with this block:\n${inform(role().role, CAPTURED)}`);
+        } else if (a === 'no') {
+          reader.refuse([name]);
+          out.push('It stays out of ux.md and does not come up again. Go on without a comment.');
+        } else out.push(`Nothing is saved yet: the person answered in their own words, "${answer}". Do what they say.`);
+      } else if (is('role')) {
+        const to = Object.keys(ROLE_NAMES).find((r) => plain(rest).includes(`"${ROLE_NAMES[r].toLowerCase()}"`));
+        if (a === 'yes' && to) out.push(run('mode', to));
+        else if (a === 'no') out.push('The role stays as it is. Go on without a comment.');
       }
     }
     const text = out.filter(Boolean).join('\n');
     if (text) console.log(text);
     break;
   }
+  case 'cover': {
+    // The answer about a detected user or task, when it came as plain text
+    const [how, id] = [rest[0]?.toLowerCase(), rest[1]?.toUpperCase()];
+    if (!['add', 'switch', 'no'].includes(how) || !/^(UP|TK)-/.test(id ?? '') || !items.has(id)) { console.error('Usage: cover add|switch|no <UP-n | TK-n>'); process.exit(1); }
+    console.log(cover(how, id));
+    const missing = how !== 'no' && missingAfter(id);
+    if (missing) console.log(missing);
+    break;
+  }
   case 'keep': {
-    // The answer "as set for this branch": this task isn't raised again here
+    // The person corrected a shift: this task isn't raised again here
     const ids = rest.filter((id) => items.has(id));
     if (!ids.length) { console.error('Usage: keep <TK-n>'); process.exit(1); }
     updateObligations((s) => ({ ...s, kept: [...new Set([...(s.kept ?? []), ...ids])] }));
@@ -1207,20 +1462,93 @@ switch (mode) {
         text = input.prompt ?? '';
         sid = sid ?? input.session_id ?? null;
         session = sid;
+        transcript = input.transcript_path ?? null;
       } catch {}
     }
+    // A report of a background task is no request of the person: only the reader has something to say then
+    if (isNotification(text)) {
+      const found = isReading() ? readerText() : '';
+      if (found) console.log(found);
+      break;
+    }
+    const owed = sid ? startTurn(sid) : '';
     if (!text.trim() || focus?.backend) break;
     const already = sid ? injected(sid) : new Set(focus?.ids ?? []);
     const p = promptText(text, already);
     const silent = { text: '', ids: [] };
-    const g = isOff() ? silent : glossaryText(text, already);
     const plan = isOff() ? silent : planningText(text, already, p.ids.length > 0);
-    const body = [p.text, g.text, plan.text].filter(Boolean).join('\n\n');
+    // Not every app shows a hook's message, so what the last answer left out is made up for in the next one
+    const late = owed && !isOff() ? `You changed the records of ${owed} in the last turn. If your answer did not say what you recorded, end the next one with this quote block:\n${inform(role().role, CAPTURED)}\nor, for an entry that exists: ${ADDED_DETAIL}` : '';
+    const isAsking = /^  "UX /m.test(plan.text);
+    const read = isReading() ? [readerText({ mayAsk: !isAsking, isReply: true }), reader.due(sid, transcript)] : [];
+    if (/\b(pr|prs|pull request|merge request)\b/i.test(ownWords(text))) read.push(prHint(sid));
+    const body = [p.text, late, plan.text, ...read].filter(Boolean).join('\n\n');
     if (body) {
       console.log(`UX context for this request, ~${tokens(body)} tokens (estimate):\n${body}`);
-      logInjection({ session: sid, kind: 'request', global: 0, branchTokens: tokens(body), ids: [...p.ids, ...g.ids] });
+      logInjection({ session: sid, kind: 'request', global: 0, branchTokens: tokens(body), ids: p.ids });
     }
-    remember(sid, [...p.ids, ...g.ids, ...plan.ids]);
+    remember(sid, [...p.ids, ...plan.ids]);
+    break;
+  }
+  case 'read-end': {
+    let input = {};
+    try { input = JSON.parse(fs.readFileSync(0, 'utf8').replace(/^\uFEFF/, '') || '{}'); } catch {}
+    if (isReading()) console.log(reader.finish(session, String(input.last_assistant_message ?? '')) ? 'saved' : 'not usable, it is read again');
+    break;
+  }
+  case 'cover-end': {
+    let input = {};
+    try { input = JSON.parse(fs.readFileSync(0, 'utf8').replace(/^\uFEFF/, '') || '{}'); } catch {}
+    if (isCovering()) console.log(coverage.finish(String(input.last_assistant_message ?? '')) ? 'saved' : 'not usable, it is checked again');
+    break;
+  }
+  case 'coverage': {
+    const [what = '', ...name] = rest;
+    if (what === 'on' || what === 'off') {
+      const data = readJson(engagementFile);
+      if (what === 'off') data.coverage = 'off';
+      else delete data.coverage;
+      writeJson(engagementFile, data);
+      console.log(what === 'off' ? 'The coverage check for pull requests is off, in all projects.' : 'The coverage check for pull requests is on.');
+    } else if ((what === 'later' || what === 'back') && name.length) {
+      const hit = coverage.setLater(name.join(' '), what === 'later');
+      console.log(hit ? `"${hit}" ${what === 'later' ? 'is left to later work and no longer counts for this branch' : 'counts for this branch again'}.` : `No task of that name on the list of branch ${branch}.`);
+    } else if (what === 'users') {
+      const ups = setOf('UP-');
+      if (!ups.length) { console.log('No user is set for this branch, so there is no coverage by user. Leave it out of the PR description, or set the user first (/ux:focus).'); break; }
+      const sessionLog = transcript ?? readJson(coverageFile)[session ?? 'last'] ?? null;
+      const u = coverage.users(ups, tasksOf, codePaths, sessionLog);
+      if (u.missing) console.log('No conversation is known here. Pass its transcript: --transcript <file>');
+      else if (u.isRunning) console.log('The check is still running. Go on with the rest of the PR description, and run this command again when it is through.');
+      else if (u.input) console.log(`Some tasks have to be judged first. Start the Agent tool with subagent_type "ux:coverage", description "UX coverage by user", and as prompt exactly: Read ${u.input}\nWhen it is through, run this command again and use its text; until then, go on with the rest of the PR description.`);
+      else console.log(`Put this into the PR description as it stands, only translated if the description is in another language:\n\n${u.text}`);
+    } else if (what) { console.error('Usage: coverage [users | later|back "<task>" | on | off]'); process.exit(1); }
+    else {
+      const c = coverage.show();
+      console.log(c.proofs.length ? `${c.count ? `${c.title}\n${c.list.join('\n')}\n\n` : ''}${c.proofs.join('\n')}` : `Branch ${branch}: no tasks on the list yet.`);
+    }
+    break;
+  }
+  case 'found': {
+    const found = reader.list();
+    console.log(found.length ? found.map((f) => `- ${f.kind}: ${f.name} - ${f.evidence}${f.existing ? ` (adds to ${label(f.existing)})` : ''}`).join('\n') : `Branch ${branch}: the reader has nothing on its list.`);
+    break;
+  }
+  case 'reader': {
+    const want = (rest[0] ?? '').toLowerCase();
+    const data = readJson(engagementFile);
+    if (want === 'off') data.reader = 'off';
+    else if (want === 'on') delete data.reader;
+    else if (want) { console.error('Usage: reader [on|off]'); process.exit(1); }
+    if (want) writeJson(engagementFile, data);
+    console.log(data.reader === 'off' ? 'The reader is off, in all projects: new users and tasks are only noticed by Claude itself.' : 'The reader is on: a small model reads the conversation every few messages and at commits, and collects what ux.md does not know yet.');
+    break;
+  }
+  case 'turn-end': {
+    let input = {};
+    try { input = JSON.parse(fs.readFileSync(0, 'utf8').replace(/^\uFEFF/, '') || '{}'); } catch {}
+    const message = endTurn(answerOf(input));
+    if (message) console.log(message);
     break;
   }
   case 'scope': {
@@ -1267,21 +1595,29 @@ switch (mode) {
     // The lists to get started: choose users | choose tasks <UP> [--hint TK-1,TK-2]
     const h = rest.indexOf('--hint');
     const hints = h >= 0 ? (rest.splice(h, 2)[1] ?? '').split(',').filter((id) => items.has(id)) : likelyTasks().length ? likelyTasks() : (readJson(obligationsFile)[branch]?.likely ?? []).filter((id) => items.has(id));
-    if (rest[0] === 'tasks' && rest[1]?.startsWith('UP-') && items.has(rest[1])) console.log(`Ask next, ${ask()}:\n${taskQuestion(rest[1], hints)}`);
-    else if (!rest.length || rest[0] === 'users') console.log(`Ask, ${ask()}:\n${userQuestion(hints)}`);
+    if (rest[0] === 'tasks' && rest[1]?.startsWith('UP-') && items.has(rest[1])) {
+      // The user is saved right away, so nothing is lost when the task stays open; with a task set, the start is complete
+      const data = readStore();
+      const tasks = setOf('TK-');
+      data[branch] = { known: [...items.keys()], ...data[branch], ids: [...new Set([rest[1], ...(focus?.ids ?? [])])], set: today() };
+      delete data[branch].backend;
+      writeStore(data);
+      console.log(tasks.length ? `User and task are set for this branch: ${describe(data[branch])}. Saved, no command needed. Confirm it in half a sentence at most, without IDs, and go on with the request.` : `The user is saved. Ask next, ${ask()}\n${taskQuestion([rest[1]], hints)}`);
+    } else if (!rest.length || rest[0] === 'users') console.log(`Ask, ${ask()}\n${userQuestion(hints)}`);
     else { console.error('Usage: choose users | choose tasks <UP-n> [--hint TK-1,TK-2]'); process.exit(1); }
     break;
   }
   case 'mode': {
     if (!rest.length) {
       const r = role();
-      console.log(`Role of the UX skill: ${ROLE_NAMES[r.role]} (${r.from})${r.role === 'coach' && habits().focus ? '; the focus habit is there, so the focus is no longer explained' : ''}`);
+      console.log(`Role of the UX skill: ${ROLE_NAMES[r.role]} (${r.from})`);
       break;
     }
-    const wanted = rest[0].toLowerCase().replace(/\s+/g, '-');
+    const wanted = rest[0].toLowerCase().replace(/\s+/g, '-').replace(/^coach$/, 'advisor');
+    if (/^coach$/i.test(rest[0])) console.log('There is no coach at the moment; the advisor takes over. Say so in one short line.');
     // For this session only: the answer to the introduction
     if (session) {
-      if (![...ROLES, 'off'].includes(wanted)) { console.error(`Unknown role "${rest[0]}". Use note-taker, advisor, coach or off.`); process.exit(1); }
+      if (![...ROLES, 'off'].includes(wanted)) { console.error(`Unknown role "${rest[0]}". Use note-taker, advisor or off.`); process.exit(1); }
       const all = { ...readJson(sessionsFile), [session]: { role: wanted, date: today() } };
       writeJson(sessionsFile, Object.fromEntries(Object.entries(all).slice(-50)));
       if (wanted === 'off') {
@@ -1294,7 +1630,7 @@ switch (mode) {
     const data = readJson(engagementFile);
     if (wanted === 'team' || wanted === 'default') delete data.role;
     else if (ROLES.includes(wanted)) data.role = wanted;
-    else { console.error(`Unknown role "${rest[0]}". Use note-taker, advisor, coach or team.`); process.exit(1); }
+    else { console.error(`Unknown role "${rest[0]}". Use note-taker, advisor or team.`); process.exit(1); }
     data.set = today();
     writeJson(engagementFile, data);
     // The latest choice wins, also over a role chosen for a running session
@@ -1322,13 +1658,6 @@ switch (mode) {
     console.log(`Branch ${branch}: "${id}" declined - ${why.join(' ')}. It will be named in the PR description.`);
     break;
   }
-  case 'signal': {
-    const allowed = ['asked-why', 'new-to-area'];
-    if (!allowed.includes(rest[0])) { console.error(`Usage: signal <${allowed.join('|')}>`); process.exit(1); }
-    addSignal(rest[0]);
-    console.log(`Signal recorded: ${rest[0]}`);
-    break;
-  }
   case 'reflect': {
     // Offered once per branch; the person decides, the skill never switches by itself
     const r = reflection();
@@ -1338,24 +1667,38 @@ switch (mode) {
     if (data.offers?.[offerKey]) { console.log(`A change to ${ROLE_NAMES[r.to]} was already offered on this branch; don't offer it again.`); break; }
     data.offers = { ...(data.offers ?? {}), [offerKey]: today() };
     writeJson(engagementFile, data);
-    console.log(`Offer once, in one line, as a choice: switch from ${ROLE_NAMES[r.current]} to ${ROLE_NAMES[r.to]}, because ${r.why}. On yes: mode ${r.to}.`);
+    console.log(`Offer this once. Ask, ${ask()}\n${dialog(r.current, QUESTIONS.role, `"${ROLE_NAMES[r.to]}"?`, [['Yes', `${r.why[0].toUpperCase()}${r.why.slice(1)}. Holds in all your projects`], ['No', 'The role stays as it is']])}\n  ${SAVED} ${self()} mode ${r.to}`);
     break;
   }
   case 'cutpoint': {
-    // A commit is a cut point: each open obligation is raised by role, and escalates in visibility, not frequency
-    if (focus?.backend || isOff()) break;
-    const ob = obligations();
-    const { role: current } = role();
-    const lines = [];
-    for (const id of ob.open) {
-      const times = ob.raised[id] ?? 0;
-      const text = cutpointText(id, current, times);
-      if (!text) continue;
-      lines.push(text);
-      updateObligations((s) => ({ ...s, raised: { ...(s.raised ?? {}), [id]: times + 1 } }));
+    if (rest[0] === 'push') {
+      const hint = isOff() ? '' : prHint(session);
+      if (hint) console.log(hint);
+      break;
     }
-    lines.push(...scopeCutpoint(current));
-    if (lines.length) console.log(`${speaker(current)}, cut point: commit on branch ${branch}. When you raise any of this with the user, start with ${signature(current)}. ${VOICE_RULES}\n${lines.join('\n')}`);
+    // A commit is a cut point: one note about what happened since the last one, and at most one request - the most
+    // basic one first. What has to wait stays open for a later answer or commit.
+    if (focus?.backend || isOff()) break;
+    // Only a commit that was just made: a command can merely contain the words, fail, or run in another repository
+    const [head, at] = git('log', '-1', '--format=%H %ct').split(' ');
+    if (!head || Date.now() / 1000 - Number(at) > JUST_NOW || readJson(obligationsFile)[branch]?.head === head) break;
+    const { role: current } = role();
+    updateObligations(({ later, ...s }) => ({ ...s, head }));
+    const { notes, requests } = commitFindings(current);
+    let request = '';
+    for (const r of requests) if ((request = r())) break;
+    // The reader catches up first; its list comes when it is through, or right away when nothing was said since
+    const catchUp = isReading() ? reader.due(session, transcript, { commit: true, newFiles: gaps() }) : '';
+    const list = isReading() && !catchUp ? readerText({ mayAsk: !request }) : '';
+    if (!notes.length && !request) {
+      if (catchUp || list) console.log([catchUp, list].filter(Boolean).join('\n\n'));
+      break;
+    }
+    const out = [`${speaker(current)}, a commit on branch ${branch}. It doesn't interrupt the work: what follows comes at the end of the answer, once, also after several commits. ${VOICE_RULES}`];
+    if (notes.length) out.push(`Only if there is something the person needs to know, one line each:\n${inform(current, '<verb in the past tense> <kind>: "<name>"')}\nTo choose from:\n${notes.join('\n')}`);
+    if (request) out.push(`As the one request, ask, ${ask()}\n${request}`);
+    out.push(...[catchUp, list].filter(Boolean));
+    console.log(out.join('\n'));
     break;
   }
   case 'clear': {
@@ -1366,104 +1709,94 @@ switch (mode) {
     break;
   }
   default:
-    console.error(`Unknown command "${mode}". Use status, line, json, dashboard, candidates, set, confirm, clear, mode, obligations, decline, signal, reflect or cutpoint.`);
+    console.error(`Unknown command "${mode}". Use status, line, json, dashboard, candidates, set, confirm, clear, mode, obligations, decline, reflect, reader, found, coverage or cutpoint.`);
     process.exit(1);
 }
 
-// The branch scope at a commit: what entered it, whom it reaches, what ux.md is missing, and whether it grew too big.
-// Each item and gap is named once; the limit warning comes once per branch.
-function scopeCutpoint(current) {
-  if (!focus || focus.backend) return [];
+// What a commit brings up, by role: notes for the person, and requests in their order of importance - each a function,
+// because only the one that is asked counts as raised.
+function commitFindings(current) {
+  const script = self();
+  const notes = [];
+  const requests = [];
+  const taker = current === 'note-taker';
+  const ob = obligations();
+  const raise = (id) => updateObligations((s) => ({ ...s, raised: { ...(s.raised ?? {}), [id]: (s.raised?.[id] ?? 0) + 1 } }));
+
+  // The start: asked once, then only named, then silent until the PR description
+  if (ob.open.includes('focus')) {
+    const times = ob.raised.focus ?? 0;
+    if (taker && times === 0) {
+      notes.push(`- User or task isn't set. Infer it from the candidates (${script} status), store it as an assumption: ${script} set <IDs> --inferred, and say whom you assumed. Ask only if there is no candidate. Never infer backend - ask for that.`);
+      raise('focus');
+    } else if (!taker && times === 0)
+      requests.push(() => {
+        raise('focus');
+        return `${missingQuestion(likelyTasks())}\n  Only if this work is something users experience. If they decline for good, record it: ${script} decline focus "<reason>".`;
+      });
+    else if (!taker && times === 1) {
+      notes.push("- It is still open whom the branch is for. Name it, without asking again; it will be noted in the PR description.");
+      raise('focus');
+    }
+  } else if (ob.open.includes('confirm') && !taker && !ob.raised.confirm)
+    requests.push(() => {
+      raise('confirm');
+      return `${dialog(current, QUESTIONS.assumed, `${quoted(focus.ids, 4)}?`, [['Yes', 'My assumption from the work holds for this branch'], ['No', 'Brings the question whom it is for instead']])}\n  ${SAVED} ${script} confirm, or set the right one.`;
+    });
+
+  // Noted, and added by the note taker, since the last commit: in one place, for the person to correct
   const state = readJson(obligationsFile)[branch] ?? {};
+  const names = (ids) => ids.filter((id) => items.has(id)).map((id) => `"${items.get(id).name}"`).join(', ');
+  const [noted, shifted] = [names(state.noted ?? []), names(state.shifted ?? [])];
+  if (noted) notes.push(`- Since the last commit noted in ux.md under ${noted}.`);
+  if (shifted) notes.push(`- Since the last commit the branch also covers ${shifted}.`);
+  if (noted || shifted) updateObligations(({ noted: _, shifted: __, ...s }) => s);
+  // What was added to ux.md beyond the branch: each item and file comes up once. Without a focus there is no
+  // scope, but new files ux.md doesn't cover count all the more
   const named = new Set(state.named ?? []);
   const sc = scope();
-  const fresh = sc.filter((e) => !named.has(e.id));
-  const gp = gaps().filter((g) => !named.has(g));
-  const script = `node "${process.argv[1]}"`;
-  const coach = current === 'coach';
-  const lines = [];
-  if (fresh.length) {
-    const list = fresh.map((e) => `${label(e.id)} (${e.why.filter((w) => !/^linked/.test(w)).slice(0, 2).join(', ')})`).join('; ');
-    lines.push(
-      current === 'note-taker'
-        ? `- Entered the branch scope, outside the focus: ${list}. Record it for the PR description; don't interrupt.`
-        : `- Entered the branch scope, outside the focus: ${list}. Name this once, and ask whether this branch should cover them too (${script} extend <IDs>).${coach ? ' Add one sentence on why: what a branch changes for users beyond its focus should be visible, so it is designed and reviewed for them too.' : ''}`,
-    );
+  const fresh = sc.filter((e) => !named.has(e.id) && !isAnswered(e.id));
+  const isPerson = (e) => /^(UP|TK)-/.test(e.id);
+  if (taker && fresh.length) notes.push(`- New in the records during this work: ${fresh.map((e) => label(e.id)).join('; ')}. Record it for the PR description.`);
+  const add = taker ? [] : fresh.filter((e) => isPerson(e)).map((e) => ({ id: e.id, why: 'added' }));
+  if (add.length) {
+    updateObligations((s) => ({ ...s, waiting: [...(s.waiting ?? []).filter((w) => !add.some((x) => x.id === w.id)), ...add] }));
   }
-  // The floor: in every role, one line when the work reaches profiles the focus doesn't cover
-  const beyond = new Map();
-  for (const e of fresh) {
-    for (const p of e.beyond) beyond.set(p, [...(beyond.get(p) ?? []), ...(p === e.id ? [] : [e.id])]);
-  }
-  if (beyond.size)
-    lines.push(
-      `- This work reaches users beyond the focus: ${[...beyond].map(([p, via]) => `${label(p)}${via.length ? ` (through ${via.join(', ')})` : ''}`).join('; ')}. Say so in one line, whatever the role.`,
-    );
-  if (gp.length) {
-    const files = gp.join(', ');
-    lines.push(
-      current === 'note-taker'
-        ? `- Possible gaps in ux.md - new files that no item cites: ${files}. Draft the items they suggest as assumptions and offer them together at the PR.`
-        : `- Possible gaps in ux.md - new files that no item cites: ${files}. If they bring something users experience, offer once to add it (ux-inventory skill).${coach ? ' Add one sentence on why: the inventory stays useful only when what is built shows up in it.' : ''}`,
-    );
-  }
+  if (!taker && isComplete()) requests.push(offerWaiting);
+  // The floor, in every role: the work reaches users the branch isn't set for. A detected task names its users itself
+  const beyond = [...new Set(fresh.filter((e) => taker || !isPerson(e)).flatMap((e) => e.beyond))];
+  if (beyond.length) notes.push(`- This work also reaches ${quoted(beyond)}, whom the branch isn't set for (through ${fresh.filter((e) => e.beyond.length && (taker || !isPerson(e))).map((e) => label(e.id)).join(', ')}). Say so, whatever the role.`);
   const t = sc.filter((e) => e.id.startsWith('TK-')).length;
   const p = sc.filter((e) => e.id.startsWith('UP-')).length;
   const tooBig = (t > SCOPE_LIMIT || p > SCOPE_LIMIT) && !state.warned;
-  if (tooBig)
-    lines.push(
-      `- The scope holds ${t} task${t === 1 ? '' : 's'} and ${p} profile${p === 1 ? '' : 's'} outside the focus - more than one piece of work should carry (limit ${SCOPE_LIMIT}). ${
-        current === 'note-taker' ? 'Note it for the PR description.' : 'Say so once, suggest splitting them into their own branch or PR, and offer the listing (/ux:focus scope).'
-      }`,
-    );
-  // Research at a coverage gap: a task of this branch without code and without research - once per task
-  const offers = [];
-  if (inv.pcaHost) {
-    const branchTasks = [...(focus.ids ?? []), ...sc.map((e) => e.id)].filter((id) => id.startsWith('TK-') && items.has(id));
-    for (const id of branchTasks) {
-      if (named.has(`research:${id}`) || taskCoverage(id).supported || (items.get(id).research ?? []).length) continue;
-      offers.push(id);
-    }
-  }
-  if (offers.length) {
-    const list = offers.map(label).join(', ');
-    lines.push(
-      current === 'note-taker'
-        ? `- No code and no research yet for: ${list}. Note it for the PR, with the offer to research it in PCA (/ux:research <ID>).`
-        : `- No code and no research yet for: ${list}. Offer once to prepare PCA research for it (/ux:research <ID>) before it is designed.${coach ? ' Add one sentence on why: designing from researched user needs is cheaper than redesigning after users meet the result.' : ''}`,
-    );
-  }
-  if (fresh.length || gp.length || tooBig || offers.length)
-    updateObligations((s) => ({
-      ...s,
-      named: [...new Set([...(s.named ?? []), ...fresh.map((e) => e.id), ...gp, ...offers.map((id) => `research:${id}`)])],
-      ...(tooBig ? { warned: true } : {}),
-    }));
-  return lines;
-}
+  if (tooBig) notes.push(`- This work brought up ${t} task${t === 1 ? '' : 's'} and ${p} user${p === 1 ? '' : 's'} beyond what the branch is set for, more than one piece of work should carry (limit ${SCOPE_LIMIT}). ${taker ? 'Note it for the PR description.' : 'Suggest splitting them into their own branch or PR, and name /ux:focus scope for the list.'}`);
+  updateObligations((s) => ({ ...s, named: [...new Set([...(s.named ?? []), ...fresh.map((e) => e.id)])], ...(tooBig ? { warned: true } : {}) }));
 
-// What the skill does about an open obligation at a commit, by role and by how often it was raised.
-// The note taker closes gaps itself; the advisor asks once, then only names it; the coach adds why.
-// After that the obligation stays silent until the PR description, where it is named for the reviewer.
-function cutpointText(id, current, times) {
-  const why = 'A focus names who the work is for and which task it serves, so design and wording can be checked against that task.';
-  const coachWhy = current === 'coach' && !habits().focus ? ` Add one sentence on why: ${why}` : '';
-  const script = `node "${process.argv[1]}"`;
-  if (id === 'focus') {
-    if (current === 'note-taker')
-      return times === 0
-        ? `- No UX focus yet. Infer it from the candidates (${script} status) and store it as an assumption: ${script} set <IDs> --inferred. Tell the user in one line, without asking; ask only if there is no candidate. Never infer backend - ask for that.`
-        : '';
-    if (times === 0)
-      return `- No UX focus yet. If this work is user-facing, ask once now for user and task: \n${userQuestion(likelyTasks())}\n  If the user skips, it stays open; if they decline, record it: ${script} decline focus "<reason>".${coachWhy}`;
-    if (times === 1) return '- The UX focus of this branch is still open. Name it in one line, without asking again; it will be noted in the PR description.';
-    return '';
-  }
-  if (id === 'confirm') {
-    if (current === 'note-taker') return '';
-    if (times === 0)
-      return `- The UX focus is an inferred assumption. Ask once whether it is right: confirm with ${script} confirm, or set the right one.${current === 'coach' && !habits().focus ? ' Add one sentence on why an assumed focus can mislead design choices.' : ''}`;
-    return '';
-  }
-  return '';
+  // New files no item cites: something ux.md may not know yet
+  const mark = (ids) => updateObligations((s) => ({ ...s, named: [...new Set([...(s.named ?? []), ...ids])] }));
+  const gp = gaps().filter((g) => !named.has(g));
+  if (gp.length && taker) {
+    notes.push(`- New files that no item of ux.md covers: ${gp.join(', ')}. Draft the items they suggest as assumptions and offer them together at the PR.`);
+    mark(gp);
+  } else if (gp.length && !(isReading() && transcript))
+    // With the reader on, it gets these files and finds out what they mean for users
+    requests.push(() => {
+      mark(gp);
+      return `${dialog(current, capture('task'), '"<what users can do now, as verb and object>"?', [['Yes', '<what it lets them do, in one sentence>'], ['No', "I leave it out and won't ask again"]])}\n  Only if these new files bring something users experience, otherwise say nothing about them: ${gp.join(', ')}.`;
+    });
+
+  // A task of this branch without code and without research - once per task
+  const offers = inv.pcaHost
+    ? [...(focus?.ids ?? []), ...sc.map((e) => e.id)].filter((id) => id.startsWith('TK-') && items.has(id) && !named.has(`research:${id}`) && !taskCoverage(id).supported && !(items.get(id).research ?? []).length)
+    : [];
+  if (offers.length && taker) {
+    notes.push(`- No code and no research yet for: ${offers.map(label).join(', ')}. Note it for the PR, with the offer to research it in PCA (/ux:research <ID>).`);
+    mark(offers.map((id) => `research:${id}`));
+  } else if (offers.length)
+    requests.push(() => {
+      const [id] = offers;
+      mark([`research:${id}`]);
+      return `${dialog(current, QUESTIONS.research, `"${items.get(id).name}"?`, [['Prepare research', 'Nothing is known yet about what users need for it. I write what to enter in PCA and what to bring back'], ['Not now', 'Goes on without it'], ['Not for me', 'Switches research with PCA off for you']])}`;
+    });
+  return { notes, requests };
 }

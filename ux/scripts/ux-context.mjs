@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { locate, signature, teamSections, VOICE_RULES } from './inventory.mjs';
+import { locate, speakingRules, teamSections, VOICE_RULES } from './inventory.mjs';
 
 // The hook passes the session on stdin; its id lets later requests add only what isn't in context yet
 let hookInput = {};
@@ -88,7 +88,7 @@ const out = [
   `UX design environment (from ux.md, last scan ${lastScan || 'unknown'}). This project keeps its context of use ${where}.`,
   ...(synced ? [synced] : []),
   '',
-  ...(focus ? [focus, roleGuidance(focus), glossaryLine(focus), ''] : []),
+  ...(focus ? [focus, roleGuidance(focus), glossaryLine(), ''] : []),
   ...(context ? [context, ''] : []),
   'The rest of ux.md as an index; read an entry in ux.md when a request touches it:',
   ...[['User profiles', 'UP'], ['Journeys', 'JR'], ['Tasks', 'TK'], ['Task objects', 'TO'], ['UX objectives', 'UO']]
@@ -127,34 +127,27 @@ if (hookInput.session_id) {
   } catch {}
 }
 
-// The terms of human-centered design: one glossary for every role; the coach names where it comes from
-function glossaryLine(status) {
+// The terms of human-centered design: one glossary for every role
+function glossaryLine() {
   const file = fileURLToPath(new URL('../knowledge/glossary.md', import.meta.url));
   if (!fs.existsSync(file)) return '';
-  const coach = /Role of the UX skill: coach/.test(status);
-  return `Terms: use those of the HCD glossary (${file}) and answer questions about a term from it. Call a ux.md item by its name, in quotes. Never show an ID (such as TK-1 or UP-2) to the person, neither in text nor in questions; IDs are for commands and for editing ux.md. Only when the person uses an ID or asks for it, answer with it.${
-    coach
-      ? ' Once in this session, when you first explain a term, name where the terms come from: ProContext\'s glossary of human-centered design, aligned with CPUX-F, the foundation level of the UXQB certification for UX professionals.'
-      : ''
-  }`;
+  return `Terms: use those of the HCD glossary (${file}) and answer questions about a term from it. Call a ux.md item by its name, in quotes. Never show an ID (such as TK-1 or UP-2) to the person, neither in text nor in questions; IDs are for commands and for editing ux.md. Only when the person uses an ID or asks for it, answer with it.`;
 }
 
 // How the skill takes initiative in its role; the capture of context is the same in every role.
-// The status names the role ("Role of the UX skill: coach (...)").
+// The status names the role ("Role of the UX skill: advisor (...)").
 function roleGuidance(status) {
-  const role = status.match(/Role of the UX skill: (note taker|advisor|coach)/)?.[1] ?? 'advisor';
+  const role = status.match(/Role of the UX skill: (note taker|advisor)/)?.[1] ?? 'advisor';
   const common =
     'Whatever the role: never block work; a skipped question about the focus stays an open obligation and comes back at the next commit; at a PR description, name open and declined obligations for the reviewer (/ux:focus obligations).';
   const byRole = {
     'note taker':
       'You work as note taker: take the notes yourself. If the focus is not set, infer it from the candidates and store it as an assumption (set ... --inferred), say so in one line, and ask only when there is no candidate. The person confirms assumptions at the PR.',
     advisor:
-      'You work as advisor, an expert at the table: speak up while something is planned or designed, not after it is built, and answer whenever asked. If user and task are not set, the first request that plans something for users brings the questions to ask.',
-    coach:
-      'You work as coach: ask as the advisor does, and add one sentence on why it matters - the UX concept behind the question - and how to do it. Skip the explanation for a habit the person already shows (the status says so).',
+      'You work as advisor, an expert at the table: listen while a concept is still open, speak up before it is built, not after, and answer whenever asked. If user and task are not set, a request brings the questions to ask before you build.',
   };
   const key = role === 'note taker' ? 'note-taker' : role;
-  const planning = `When a request plans, designs or changes something users experience, speak up in your role: start with ${signature(key)}, say who it is for and what matters for the design, and at the end how the users shaped the result. The first such request brings the exact form, and your introduction if the person hasn't chosen a role. ${VOICE_RULES} Stay silent for refactoring, infrastructure, tests and other work users do not experience.`;
+  const planning = `${speakingRules(key)}\nThe first request brings the exact form of the block, and the question about the role if the person hasn't chosen one. ${VOICE_RULES}`;
   if (/Role of the UX skill: off/.test(status)) return 'The person switched the UX skill off for this session: say nothing as the UX skill and ask none of its questions; /ux:focus mode brings it back.';
   if (/: backend - no user focus/.test(status)) return `${byRole[role]} This branch is backend work: stay silent unless asked. Change the role with /ux:focus mode.`;
   return `${byRole[role]} ${planning} ${common} Change the role with /ux:focus mode.`;

@@ -13,32 +13,90 @@ The plugin's goal is to bring user and task context into every design and coding
 
 ## The role of the skill
 
-The skill works with you in one of three roles, which give you a model of what to expect from it:
+The skill works with you in one of two roles, which give you a model of what to expect from it:
 
 | Role | Relationship | What it does |
 |---|---|---|
 | **note taker** | takes the notes for you | says in one line whom it assumes the work is for, marks it as an assumption, asks only when it can't infer; you confirm at the PR |
-| **advisor** (default) | an expert at the table | speaks up while you plan: whom the work is for, what to keep in mind from ux.md, one question when user or task is unclear |
-| **coach** | coaches actively | as the advisor, and explains why it matters and how, steps back once you have the habit |
+| **advisor** (default) | an expert at the table | listens while you develop a concept and shows what it noted; speaks up before something is built: whom the work is for, what to keep in mind from ux.md, one question when user or task is unclear |
 
-On the first request of a session that plans something for users, the skill introduces itself and asks which role it should take **for this session**, or none: then it stays silent. A role chosen with `/ux:focus mode` holds for good, and the skill doesn't ask anymore. Purely technical sessions never see the introduction.
+Before the first work of a session that builds something for users, the skill introduces itself and asks which role it should take **for this session**, or none: then it stays silent. A role chosen with `/ux:focus mode` holds for good, and the skill doesn't ask anymore. Purely technical sessions never see the introduction.
 
-Whatever it says stands in a quote block that starts with its name, so you see where it begins and ends; the rest of the answer is Claude's own (`UserPromptSubmit` hook → `scripts/ux-prompt.mjs`):
+You see at once whether you have to do something:
 
-> **UX Advisor**  
-> **Who this is for** (from your ux.md): patients. Task: "Move an appointment"  
+- **A question** opens as a dialog and says in a few words what it wants: a verb, the kind of entry, its name - `UX <role>: Capture Task: "Move an appointment"?`. The choices explain themselves. Your answer goes to the skill and never mixes with what you tell Claude. It comes at the end of an answer or before the work starts, never while work is running, and waits when Claude asks you something itself
+- **Information** needs no answer and uses the past tense: `UX <role>: Captured Task: "Move an appointment"`
+- **Before building, After building** are the blocks around work that users experience
+
+What is clear is not asked. A new detail for something you already have in your records is announced and written with your next message, unless you say no or change it. New entries and what the branch is for stay your decision.
+
+| Question | When | Choices |
+|---|---|---|
+| Set User: who is this for? | the branch has no user | likely users · No users, technical work · Not now |
+| Set Task: what does the user want to do? | it has a user, but no task | likely tasks · Not now |
+| Confirm User and Task | the note taker assumed them | Yes · No |
+| Add or Switch User, Add or Switch Task | your request names one the branch isn't set for - never because a single word matches or a changed file is shared | Add it too · Switch to it · Neither |
+| Capture User, Task, Goal or Pain Point | something new came up; after a commit, or when five have come together | Yes · No, or pick from the list |
+| Research Task | a task has no code and no research | Prepare research · Not now · Not for me |
+| Switch Role | your recent answers suggest it | Yes · No |
+
+| Information | When |
+|---|---|
+| Captured ... | you said something lasting about your users |
+| Added Detail to ... | the same, for an entry you have |
+| Add Detail to ... | it comes with your next message, unless you say no |
+| Noticed ... | the reader found a new user or task and asks later |
+
+"Not now" stands only where something is still missing: the question comes back with the next commit. "No" and "Neither" are final for the branch. For example:
+
+> **UX Advisor: Add or Switch User: "Front desk staff"?**  
+> Add it too · Switch to it · Neither
+
+**Decisions stay out.** Prices, plans, names, layouts or how something works say little about your users and go out of date. The skill captures a decision only if it can be written as a user requirement of a task: "must be able to see before the click what it costs".
+
+Before something is built (`UserPromptSubmit` hook → `scripts/ux-prompt.mjs`):
+
+> **UX Advisor · Before building: moving an appointment**  
+> **Who this is for** (from your records): patients. Task: "Move an appointment"  
 > **What matters for the design**  
 > - They have to cancel and book again today, and often lose their slot. So hold the old time until the new one is confirmed
 
 And after the design or change:
 
-> **UX Advisor · How your users shaped this:** the old slot stays reserved until the new one is confirmed, so nobody ends up without an appointment
+> **UX Advisor · After building: moving an appointment**  
+> The old slot stays reserved until the new one is confirmed, so nobody ends up without an appointment
 
-On a new branch, two lists set who the work is for and what they want to do - or "No users, technical work". The answer is kept for the branch. When a later request is about another task, the skill asks right away, not at the commit. Each topic comes up once per session, at most one question at a time, and never on backend branches.
+On a new branch, two lists set who the work is for and what they want to do - or "No users, technical work", or "Not now". The answer is kept for the branch. Each topic comes up once per session, at most one question at a time, and never on backend branches.
+
+While you think something through, the skill gives no advice. It only shows that it listens, at the end of an answer:
+
+> **UX Advisor:** Captured Pain Point: "Forgotten insurance card"
+
+What you state is written to ux.md right away; if it is wrong, just say so. The next commit lists what was noted again in one place. When the work moves to another user or task, it asks whether to add it, switch to it, or leave the branch as it is; the note taker adds it and says so.
+
+**A reader follows the conversation.** While Claude builds, it easily overlooks that the talk just described a new user or task. So a second, small model (`agents/reader.md`, Haiku) reads along in the background: after every ten of your messages, and after a commit. It gets what you and Claude said - no code, no command output - and compares it by meaning with ux.md. A new user or task shows up as noticed; the full list, with goals and problems, comes as one dialog:
+
+> **UX Advisor:** Noticed User: "Relative of a patient"  
+> Nothing to do now. I ask later whether to capture it.
+
+What you pick is written to ux.md, the rest does not come up again on the branch; the note taker writes it as assumptions, without asking. The reader itself changes nothing. A reading takes about half a minute in the background and counts toward your Claude usage, about 55,000 tokens, most of them the fixed start of every background agent. It is off on technical branches and with the role "None"; `/ux:focus reader off` switches it off in all projects, and `/ux:focus found` shows its list.
+
+**Coverage for a pull request.** The tasks come from the conversation and from ux.md, the answer from the code. When Claude writes the description of a pull request, another background agent (`agents/coverage.md`) compares the two once, and you get a section for the description:
+
+> ### Coverage by user
+> - **Patient**: 5 of 6 tasks
+>   - New with this PR: Move an appointment
+>   - Open: See past visits
+>
+> **Talked about, but not in this PR:** Get a reminder
+
+"Covered" needs a place in the code. Say that a task is for later, and it stays named as left out. Commits start no check. The section says whether a task is there, not whether it meets what users need - that takes requirements, such as from PCA. `/ux:focus coverage` shows the list with the places in the code, `/ux:focus coverage off` switches the check off.
+
+**You decide how much it says, not Claude.** After each answer a script checks that you saw what was noted, and that something your users see wasn't changed without saying whom it is for (`Stop` hook → `scripts/ux-stop.mjs`). If something is missing, you get a message, and the next answer makes up for a missing note. Only the role "None" silences the skill.
 
 The role sets how much initiative the skill takes, never what it makes sure is captured. A question you skip stays an open obligation and comes back at the next commit (a `PostToolUse` hook after `git commit` → `scripts/ux-cutpoint.mjs`); it escalates in visibility, not frequency, and ends as a note in the PR description. When you draft a PR, the skill reflects on whether the role fits your recent answers and may offer another one, once. It never blocks work and never switches the role by itself.
 
-Choose for good with `/ux:focus mode note-taker | advisor | coach`; your choice holds in all projects (`~/.claude/ux-engagement.json`). A team sets its default in `.claude/ux.json` (`"engagement": "advisor"`); `/ux:focus mode team` follows it again.
+Choose for good with `/ux:focus mode note-taker | advisor`; your choice holds in all projects (`~/.claude/ux-engagement.json`). A team sets its default in `.claude/ux.json` (`"engagement": "advisor"`); `/ux:focus mode team` follows it again.
 
 ### In a project without ux.md
 
@@ -69,7 +127,7 @@ ux.md belongs to the team. The skill keeps its own sections (profiles, tasks, ta
 
 Research in Product Context Analyzer is on by default: the skill offers it when a task has no research yet - right after adding it, before designing it, or when a commit shows it has no code yet - and hands it off in three steps: the research statement, where to enter it in PCA, what to bring back (an export and copied outputs, such as the task factsheet or the UX Prompt). `/ux:research off` switches it off for you in all projects; `"pca": false` in `.claude/ux.json` for a team.
 
-The skill uses the terms of [ProContext's glossary of human-centered design](knowledge/glossary.md), aligned with CPUX-F. As coach, it brings up to two entries into the context when a request uses a term, once per session, and stops for a term you have used three times yourself.
+The skill uses the terms of [ProContext's glossary of human-centered design](knowledge/glossary.md), aligned with CPUX-F. Ask what a term means, and it answers from there.
 
 ## Context by affinity, scope and coverage
 

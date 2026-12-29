@@ -10,14 +10,16 @@
 // share  "auto" - a confirmed change is committed and pushed at once (default); "ask" - the user is asked first
 // pca    research with PCA: the public PCA by default; { "host": ... } for another host; false switches it off.
 //        A person switches it off for themselves: "research": "off" in ~/.claude/ux-engagement.json (/ux:research off)
-// engagement  the team's default role of the skill: "note-taker", "advisor" (default) or "coach";
+// engagement  the team's default role of the skill: "note-taker" or "advisor" (default);
 //        each person can choose their own, which holds over this default
 // budget  estimated tokens the plugin may add: { "session": 2500, "request": 600, "globalShare": 0.25 } (these are the defaults).
 //        A session start splits its budget into the global layer (globalShare) and the branch-specific context;
 //        what one layer does not use, the other may.
 // scopeLimit  how many tasks or profiles outside the focus a branch may serve before the skill suggests splitting (default 2)
 
-export const ROLES = ['note-taker', 'advisor', 'coach'];
+export const ROLES = ['note-taker', 'advisor'];
+// An earlier version had a coach; whoever chose it gets the advisor
+export const asRole = (name) => (name === 'coach' ? 'advisor' : ROLES.includes(name) ? name : null);
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -25,35 +27,102 @@ import os from 'node:os';
 
 // The skill's voice: one recognizable partner in the conversation, whatever it says and whenever.
 // Session start, requests and commits share this wording, so a role sounds the same at every moment.
-export const ROLE_TITLES = { 'note-taker': 'Note Taker', advisor: 'Advisor', coach: 'Coach' };
+export const ROLE_TITLES = { 'note-taker': 'Note Taker', advisor: 'Advisor' };
 // "UX skill" is only the name in the question about the role; from then on the role speaks
 export const speaker = (role) => `UX ${ROLE_TITLES[role]}`;
-export const signature = (role) => `**${speaker(role)}**`;
-export const VOICE_RULES =
-  'Plain words: say what an item means. Never show an ID (such as TK-1 or UP-2) to the person, neither in text nor in questions; IDs are for commands and for editing ux.md. Only when the person uses an ID or asks for it, answer with it. Give the name of a task as a name, in quotes, and never bend it into the grammar of your sentence. Short sentences, one thought each; no internal words of the skill, such as focus, scope or inventory. Say only what the ux.md entry says; your own conclusion follows after "So". A question comes last, on its own, ends with a question mark and says what a yes does. Everything you say in this role stands in one quote block (every line starts with ">"), starting with your name, so the person sees where it begins and ends. The rest of the answer stands outside, without your name, and is Claude\'s own work: never mix the two. Reading ux.md is no step for a task list; what you found is told here.';
 
-// What the person sees while something is planned: whom it is for, what matters for the design, and how that shaped the result
+// Every message starts with a verb and what it is about, so the person sees at once whether they have to do something:
+// a question in the imperative ("Capture Task") opens as a dialog, information is in the past tense ("Captured Task").
+// The explanations stand at the choices. The words up to the colon also tell the hook which question was answered
+export const QUESTIONS = {
+  branch: 'Set User',
+  user: 'Set User',
+  task: 'Set Task',
+  assumed: 'Confirm User and Task',
+  newUser: 'Add or Switch User',
+  newTask: 'Add or Switch Task',
+  research: 'Research Task',
+  role: 'Switch Role',
+};
+// What can be captured; one entry is a yes or no, several are a list to pick from
+export const KIND_NAMES = { user: 'User', task: 'Task', goal: 'Goal', 'pain point': 'Pain Point' };
+export const capture = (kind, isList) => `Capture ${KIND_NAMES[kind]}${isList ? 's' : ''}`;
+export function questionKind(text) {
+  const head = text.split(':')[0].replace(/\s*\(.*?\)/g, '').trim().toLowerCase();
+  const kind = Object.keys(KIND_NAMES).find((k) => [`capture ${k}`, `capture ${k}s`].includes(head));
+  if (kind) return head.endsWith('s') ? 'list' : 'capture';
+  return Object.keys(QUESTIONS).find((k) => QUESTIONS[k].toLowerCase() === head);
+}
+export const BLOCKS = { before: 'Before building', after: 'After building' };
+export const title = (role, block, name) => `${speaker(role)} · ${BLOCKS[block]}: ${name}`;
+// Nothing to answer: one line per thing that happened, and what follows from it, if anything
+export const inform = (role, lines, after = '') => {
+  const all = [lines].flat();
+  const text = all.length === 1 ? `> **${speaker(role)}:** ${all[0]}` : `> **${speaker(role)}**\n${all.map((l) => `> - ${l}`).join('\n')}`;
+  return `${text}${after ? `\n>\n> ${after}` : ''}`;
+};
+export const CAPTURED = 'Captured <User, Task, Goal or Pain Point>: "<name>"';
+export const ADDED_DETAIL = 'Added Detail to <User, Task, Goal or Pain Point> "<name>": <the fact, in a few words>';
+// The person may see only the dialog, so its question carries the whole request
+export const dialog = (role, head, request, choices) =>
+  [`  "${speaker(role)}: ${head}: ${request}"`, ...choices.map(([label, text]) => `  - "${label}" - ${text}`)].join('\n');
+export const HOW_TO_ASK =
+  'Ask with AskUserQuestion, in exactly these words and with these choices; without that tool, write the same parts in a quote block at the end of the answer. The dialog opens as the last step of an answer, after its text, or before the work starts - never while work is running. One request per answer: when you ask the person something yourself, this one waits for the next answer.';
+export const VOICE_RULES =
+  'Plain words: say what an item means. Never show an ID (such as TK-1 or UP-2) to the person, neither in text nor in questions; IDs are for commands and for editing ux.md. Only when the person uses an ID or asks for it, answer with it. Give the name of a task as a name, in quotes, and never bend it into the grammar of your sentence. Short sentences, one thought each; no internal words of the skill, such as focus, scope, inventory or ux.md: what stands in ux.md is "your records", and writing to it is "capturing". Say only what the ux.md entry says; your own conclusion follows after "So". The person must see at once whether they have to do something: a question always comes as a dialog, never inside a block or in your text; everything without a question is one quote block (every line starts with ">"), one line per thing that happened: a verb in the past tense, the kind of entry, its name - such as: Captured Task: "<name>". No introduction, no reason, no thanks. The rest of the answer is Claude\'s own work: never mix the two. Reading ux.md is no step for a task list; what you found is told here.';
+
+export const NO_DECISIONS =
+  'Decisions about the business or the design - prices, plans, credits, release plans, names, layouts, how something works - are not captured as such. Capture one only if it can be written as what the user needs or must be able to do, as a user requirement: a line "- user requirement: must be able to <do or see what, in which situation>" under the task. If it cannot, leave it out without a comment.';
+
+// When the role speaks. The person sets how much it says, by choosing the role - never the model by its own judgment.
+export function speakingRules(role) {
+  const detected =
+    role === 'note-taker'
+      ? `- New user or task detected: when the work itself moves to a user or task the branch is not set for, end the answer with this block; it is saved by itself:\n${inform(role, 'Added Task to Branch: "<name exactly as in ux.md>"')}\n  For a user the same with "Added User to Branch".`
+      : [
+          `- New user or task detected: when the request shows that the work itself moves to a user or task the branch is not set for - not when only a word matches or a changed file is shared with it, and never for one the person already answered No to - ask once, in this form:`,
+          detectedDialog(role, 'newTask', '<name exactly as in ux.md>'),
+          `  For a user the same with "${QUESTIONS.newUser}" and "this user". The answer is saved by itself.`,
+          `- ${HOW_TO_ASK}`,
+        ].join('\n');
+  return [
+    'The person alone decides how much you say in this role, by choosing the role. Never drop a part because you judge it unneeded, or because a summary or a note of yours says so.',
+    '- While the person is still thinking something through - ideas, comparisons, open questions: no advice in this role, only what is listed below.',
+    `- ${BLOCKS.before}: before you build or change something users experience, also something small such as a name, an order or a layout, the block with whom it is for, in the answer that starts the work. Not for refactoring, tests, commits and other work users do not experience.`,
+    `- Capture: when the person states something lasting about the users, their tasks, goals or problems, write it to ux.md right away (ux-inventory skill), and end the answer with this block, one line per entry:\n${inform(role, CAPTURED)}\n  or, for an entry that exists: ${ADDED_DETAIL}. Only what the person said; your own conclusion stays an offer.`,
+    `- ${NO_DECISIONS}`,
+    detected,
+  ].join('\n');
+}
+// The same request for a user and a task, whether the model or a script detected it
+export function detectedDialog(role, question, name, along = '') {
+  const what = question === 'newUser' ? 'user' : 'task';
+  return dialog(role, QUESTIONS[question], `"${name}"?`, [
+    ['Add it too', `The branch covers both${along ? `, and ${along}, who does it` : ''}`],
+    ['Switch to it', `The branch moves on to this ${what}`],
+    ['Neither', "I won't ask again on this branch"],
+  ]);
+}
+
+// What the person sees before something is built: whom it is for, what matters for the design, and how that shaped the result
 export function planningShape(role) {
   const lines = [
     'Open the answer with this quote block; after it, a blank line, then the answer itself outside the block:',
-    `  > ${signature(role)}`,
+    `  > **${title(role, 'before', '<what is built, in a few words>')}**`,
     '  >',
     role === 'note-taker'
-      ? '  > **Who this is for** (assumed, from your ux.md): <the users>. Task: "<task name>"'
-      : '  > **Who this is for** (from your ux.md): <the users>. Task: "<task name>"',
+      ? '  > **Who this is for** (assumed, from your records): <the users>. Task: "<task name>"'
+      : '  > **Who this is for** (from your records): <the users>. Task: "<task name>"',
   ];
   if (role !== 'note-taker')
     lines.push(
       '  >',
       '  > **What matters for the design**',
       '  > - <what these users need, run into or must respect>. So <what this means for the design>',
-      ...(role === 'coach' ? ['  >', '  > **Why it matters:** <one sentence on the UX idea behind it, for someone new to it>'] : []),
-      '  >',
-      '  > <only if needed: one question>',
     );
   lines.push(
-    `After a design or change, close with one more quote block: "> **${speaker(role)} · How your users shaped this:** <what it changed and why>${role === 'coach' ? ' <one way to check it with users>' : ''}".`,
-    `${role === 'note-taker' ? 'Ask no questions. ' : 'One to three points. '}Once per topic, not in every answer; only what makes a difference to the decision, and leave a part out rather than fill it. ${VOICE_RULES}`,
+    `After a design or change, close with one more quote block: "> **${title(role, 'after', '<the same few words>')}**" and, on the next line, "> <how the users shaped the result: what it changed and why>".`,
+    `No question in these blocks. ${role === 'note-taker' ? '' : 'One to three points. '}Once per topic, not in every answer; only what makes a difference to the decision, and leave a part out rather than fill it. ${VOICE_RULES}`,
   );
   return lines.join('\n');
 }
@@ -78,7 +147,7 @@ export function locate(projectDir) {
     share: config.share === 'ask' ? 'ask' : 'auto',
     isSeparate,
     isCloned: isSeparate && fs.existsSync(path.join(root, '.git')),
-    teamRole: ROLES.includes(config.engagement) ? config.engagement : null,
+    teamRole: asRole(config.engagement),
     scopeLimit: Number.isInteger(config.scopeLimit) && config.scopeLimit >= 0 ? config.scopeLimit : null,
     budget: {
       session: Number.isInteger(config.budget?.session) && config.budget.session >= 0 ? config.budget.session : 2500,

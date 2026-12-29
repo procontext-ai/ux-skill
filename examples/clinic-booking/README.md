@@ -32,6 +32,6 @@ A tiny booking app for a physiotherapy clinic - patients book and cancel treatme
 
 9. Ask for the dashboard again: `/ux:dashboard` now shows the scope and the coverage of the branch's tasks.
 
-10. Try the roles in a new session, or with `/ux:focus mode note-taker` and `/ux:focus mode coach`, and see how the same moments are handled differently: the note taker records them for the PR, the coach explains why they matter.
+10. Try the roles in a new session, or with `/ux:focus mode note-taker` and `/ux:focus mode advisor`, and see how the same moments are handled differently: the note taker records them for the PR, the advisor asks and says what matters for the design.
 
 The focus of each branch and its open questions are kept outside the repository, under `~/.claude/projects/`; your role choice is in `~/.claude/ux-engagement.json`. Nothing of it is committed.

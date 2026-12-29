@@ -15,7 +15,7 @@ Some of the skill's state is personal and stays on each person's machine, under 
 | What | Where |
 |---|---|
 | the focus of each branch, open questions about it | `~/.claude/projects/<project>/ux-focus.json`, `ux-obligations.json` |
-| your role (note taker, advisor, coach), research on or off, the glossary terms you know | `~/.claude/ux-engagement.json` |
+| your role (note taker or advisor), research on or off | `~/.claude/ux-engagement.json` |
 | what the skill added to each session | `~/.claude/projects/<project>/ux-context-log.jsonl` |
 
 Nothing of it goes into a repository, and there is nothing to add to `.gitignore` for it. What a team shares is ux.md, `ux-research/` and, optionally, `.claude/ux.json`.

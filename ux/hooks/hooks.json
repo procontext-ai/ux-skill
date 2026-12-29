@@ -1,5 +1,5 @@
 {
-  "description": "Takes the team's latest inventory changes, then injects the project's ux.md index as design environment at session start; with each request, adds the items it points to and what the skill says while planning, by role; saves the answers to the skill's own questions; after a git commit, hands the UX skill what is still open on the branch, worded for its role (in projects without ux.md: one hint on how to create it, then silent)",
+  "description": "Takes the team's latest inventory changes, then injects the project's ux.md index as design environment at session start; with each request, adds the items it points to and what the skill says while planning, by role; saves the answers to the skill's own questions; after each answer, checks that the person saw what was noted and whom the work is for; after a git commit, hands the UX skill what is still open on the branch, worded for its role; every few messages and after commits, has a small reader agent look for users and tasks ux.md doesn't know; for a pull request, another compares the tasks with the branch; saves what they found (in projects without ux.md: one hint on how to create it, then silent)",
   "hooks": {
     "SessionStart": [
       {
@@ -23,6 +23,17 @@
         ]
       }
     ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/ux-stop.mjs\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
     "PostToolUse": [
       {
         "matcher": "Bash",
@@ -40,6 +51,18 @@
           {
             "type": "command",
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/ux-answer.mjs\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "matcher": "^ux:(reader|coverage)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/ux-reader.mjs\"",
             "timeout": 10
           }
         ]
