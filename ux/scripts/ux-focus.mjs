@@ -49,7 +49,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { ADDED_DETAIL, asRole, BLOCKS, capture, CAPTURED, detectedDialog, dialog, HOW_TO_ASK, inform, KIND_NAMES, locate, planningShape, questionKind, QUESTIONS, ROLES, speaker, teamSections, title as headline, VOICE_RULES } from './inventory.mjs';
+import { ADDED_DETAIL, asRole, BLOCKS, CAPTURED, confirm, detectedDialog, dialog, HOW_TO_ASK, inform, KIND_NAMES, locate, planningShape, questionKind, QUESTIONS, ROLES, speaker, teamSections, title as headline, VOICE_RULES } from './inventory.mjs';
 import { createReader, isNotification } from './reader.mjs';
 import { createCoverage } from './coverage.mjs';
 
@@ -1107,7 +1107,7 @@ function readerText({ mayAsk = true, isReply = false } = {}) {
   if (told.length) out.push(`The person was told that these go to the records. If their message says no to one, leave it out, and if it changes one, write it their way. ${toWrite(told, false)}`);
   const fresh = reader.untold();
   if (fresh.length) {
-    const block = inform(current, fresh.slice(0, NOTED_LIST).map((f) => `Noticed ${KIND_NAMES[f.kind]}: "${f.name}"${f.open ? ' (not built yet)' : ''}`), 'Nothing to do now. I ask later whether to capture it.');
+    const block = inform(current, fresh.slice(0, NOTED_LIST).map((f) => `Noticed ${KIND_NAMES[f.kind]}: "${f.name}"${f.open ? ' (not built yet)' : ''}`), 'Nothing to do now. I ask you later to confirm it.');
     out.push(`The UX reader found something new in the conversation. End this answer with this quote block, in these words; if an entry is plainly wrong, leave it out. Write nothing to ux.md for them yet${fresh.length > NOTED_LIST ? `; ${fresh.length - NOTED_LIST} more are on the list` : ''}:\n${block}`);
   }
   const offer = mayAsk ? reader.toOffer(session, { many: LIST_AT, offers: OFFERS }) : [];
@@ -1122,7 +1122,7 @@ function readerText({ mayAsk = true, isReply = false } = {}) {
   const sure = offer.filter((f) => f.existing);
   if (sure.length) {
     reader.announce(sure.map((f) => f.name));
-    out.push(`End this answer with this quote block, in these words, before any dialog. Do not write them to ux.md yet, that comes with the next message:\n${inform(current, sure.map((f) => `Add Detail to ${entry(f.existing)}: ${short(f.evidence)}`), 'I do this with your next message. Say no to leave something out.')}`);
+    out.push(`End this answer with this quote block, in these words, before any dialog. Do not write them to ux.md yet, that comes with the next message:\n${inform(current, sure.map((f) => `Will Add Detail to ${entry(f.existing)}: ${short(f.evidence)}`), 'This happens with your next message. Say no to leave something out.')}`);
   }
   const chunks = [];
   for (const kind of Object.keys(KIND_NAMES)) {
@@ -1132,11 +1132,11 @@ function readerText({ mayAsk = true, isReply = false } = {}) {
   const asked = chunks.slice(0, 4);
   if (!asked.length) return out.join('\n\n');
   reader.markOffered(asked.flatMap((c) => c.own.map((f) => f.name)));
-  out.push(`The list for ux.md is due. Ask it as the last step of this answer, in one AskUserQuestion with ${asked.length} question${asked.length > 1 ? 's' : ''}, multiSelect for those that ask "which ones?", header "${speaker(current)}", in exactly these words and with these choices. If you ask the person something yourself in this answer, leave this out:\n${asked
+  out.push(`The list for ux.md is due. Ask it as the last step of this answer, in one AskUserQuestion with ${asked.length} question${asked.length > 1 ? 's' : ''}, multiSelect for those that start with "Select", header "${speaker(current)}", in exactly these words and with these choices. If you ask the person something yourself in this answer, leave this out:\n${asked
     .map(({ kind, part, own }) =>
       own.length === 1
-        ? dialog(current, `${capture(kind)}${part}`, `"${own[0].name}"?`, [['Yes', short(own[0].evidence)], ['No', "I leave it out and won't ask again on this branch"]])
-        : dialog(current, `${capture(kind, true)}${part}`, 'which ones?', [...own.map((f) => [f.name, short(f.evidence)]), [NONE, "I leave them out and won't ask again on this branch"]]),
+        ? dialog(current, `${confirm(kind)}${part}`, `"${own[0].name}"?`, [['Yes', short(own[0].evidence)], ['No', "I leave it out and won't ask again on this branch"]])
+        : dialog(current, `${confirm(kind, true)}${part}`, 'which ones do you want to keep?', [...own.map((f) => [f.name, short(f.evidence)]), [NONE, "I leave them out and won't ask again on this branch"]]),
     )
     .join('\n')}\nThe answer is saved by itself, and the result says what to write.`);
   return out.join('\n\n');
@@ -1401,7 +1401,7 @@ switch (mode) {
         reader.refuse(left);
         const taken = reader.take(picked);
         out.push(taken.length ? `${toWrite(taken)}${captured(taken)}${given.replace(NONE, '').replace(/[,\s]/g, '') ? ` The person also said: "${answer}".` : ''}` : 'They stay out of ux.md and do not come up again. Go on without a comment.');
-      } else if (is('capture')) {
+      } else if (is('entry')) {
         // One entry: from the reader's list, or what a commit brought, which only the question names
         const name = /"([^"]+)"/.exec(rest)?.[1] ?? '';
         if (a === 'yes') {
@@ -1782,7 +1782,7 @@ function commitFindings(current) {
     // With the reader on, it gets these files and finds out what they mean for users
     requests.push(() => {
       mark(gp);
-      return `${dialog(current, capture('task'), '"<what users can do now, as verb and object>"?', [['Yes', '<what it lets them do, in one sentence>'], ['No', "I leave it out and won't ask again"]])}\n  Only if these new files bring something users experience, otherwise say nothing about them: ${gp.join(', ')}.`;
+      return `${dialog(current, confirm('task'), '"<what users can do now, as verb and object>"?', [['Yes', '<what it lets them do, in one sentence>'], ['No', "I leave it out and won't ask again"]])}\n  Only if these new files bring something users experience, otherwise say nothing about them: ${gp.join(', ')}.`;
     });
 
   // A task of this branch without code and without research - once per task

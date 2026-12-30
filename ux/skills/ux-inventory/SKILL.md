@@ -154,10 +154,10 @@ ux.md is the design environment of the project: user and task context belongs in
    > The old slot stays reserved until the new one is confirmed, so nobody ends up without an appointment
    ```
 
-   - **Verb, kind, name**: the person must see at once whether they have to do something, and what. A question always comes as a dialog (AskUserQuestion, header "UX <role>") with a verb in the imperative: `UX <role>: Capture Task: "Move an appointment"?`. The question holds nothing else; explanations stand at the choices. What needs no answer is one quote block with one line per thing that happened, in the past tense: `> **UX <role>:** Captured Task: "Move an appointment"`. What stands outside is Claude's own work; never mix the two
+   - **Verb, kind, name**: the person must see at once whether they have to do something, and what. A question always comes as a dialog (AskUserQuestion, header "UX <role>") with a verb for what the person does: `UX <role>: Confirm Task: "Move an appointment"?`. The question holds nothing else; explanations stand at the choices. What needs no answer is one quote block with one line per thing that happened, with a verb for what the skill did: `> **UX <role>:** Captured Task: "Move an appointment"`. What stands outside is Claude's own work; never mix the two
    - **When it asks**: at the end of an answer or before the work starts, never while work is running; one request per answer, and none in an answer in which you ask something yourself - then it waits for the next one
    - **No IDs** in what people read, neither in text nor in questions: names in quotes and plain words. IDs are for commands and for editing ux.md; use them with the person only when they do. Say only what the entry says; your own conclusion follows after "So"
-   - The question about adding something to ux.md: `UX Advisor: Capture Task: "<what users can do now>"?` with Yes and No. The person reads "capture" and "your records", not the file name
+   - The question about adding something to ux.md: `UX Advisor: Confirm Task: "<what users can do now>"?` with Yes and No. The person reads "confirm", "captured" and "your records", not the file name
    - The note taker says only whom it assumes the work is for, without a question
    - Name only what makes a difference to the decision; when nothing in ux.md does, leave the part out - filling it teaches people to skip it
    - Reading ux.md is no step for a task list; what you found is told in this block

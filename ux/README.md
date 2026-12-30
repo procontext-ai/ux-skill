@@ -24,19 +24,19 @@ Before the first work of a session that builds something for users, the skill in
 
 You see at once whether you have to do something:
 
-- **A question** opens as a dialog and says in a few words what it wants: a verb, the kind of entry, its name - `UX <role>: Capture Task: "Move an appointment"?`. The choices explain themselves. Your answer goes to the skill and never mixes with what you tell Claude. It comes at the end of an answer or before the work starts, never while work is running, and waits when Claude asks you something itself
-- **Information** needs no answer and uses the past tense: `UX <role>: Captured Task: "Move an appointment"`
+- **A question** opens as a dialog and says in a few words what it wants: a verb, the kind of entry, its name - `UX <role>: Confirm Task: "Move an appointment"?`. The choices explain themselves. Your answer goes to the skill and never mixes with what you tell Claude. It comes at the end of an answer or before the work starts, never while work is running, and waits when Claude asks you something itself
+- **Information** needs no answer and says what the skill did: `UX <role>: Captured Task: "Move an appointment"`
 - **Before building, After building** are the blocks around work that users experience
 
 What is clear is not asked. A new detail for something you already have in your records is announced and written with your next message, unless you say no or change it. New entries and what the branch is for stay your decision.
 
 | Question | When | Choices |
 |---|---|---|
-| Set User: who is this for? | the branch has no user | likely users · No users, technical work · Not now |
-| Set Task: what does the user want to do? | it has a user, but no task | likely tasks · Not now |
+| Choose or Enter User: who is this for? | the branch has no user | likely users · No users, technical work · Not now |
+| Choose or Enter Task: what does the user want to do? | it has a user, but no task | likely tasks · Not now |
 | Confirm User and Task | the note taker assumed them | Yes · No |
 | Add or Switch User, Add or Switch Task | your request names one the branch isn't set for - never because a single word matches or a changed file is shared | Add it too · Switch to it · Neither |
-| Capture User, Task, Goal or Pain Point | something new came up; after a commit, or when five have come together | Yes · No, or pick from the list |
+| Confirm User, Task, Goal or Pain Point; Select Users, Tasks, ... | something new came up; after a commit, or when five have come together | Yes · No, or pick from the list |
 | Research Task | a task has no code and no research | Prepare research · Not now · Not for me |
 | Switch Role | your recent answers suggest it | Yes · No |
 
@@ -44,7 +44,7 @@ What is clear is not asked. A new detail for something you already have in your 
 |---|---|
 | Captured ... | you said something lasting about your users |
 | Added Detail to ... | the same, for an entry you have |
-| Add Detail to ... | it comes with your next message, unless you say no |
+| Will Add Detail to ... | it comes with your next message, unless you say no |
 | Noticed ... | the reader found a new user or task and asks later |
 
 "Not now" stands only where something is still missing: the question comes back with the next commit. "No" and "Neither" are final for the branch. For example:
@@ -77,7 +77,7 @@ What you state is written to ux.md right away; if it is wrong, just say so. The 
 **A reader follows the conversation.** While Claude builds, it easily overlooks that the talk just described a new user or task. So a second, small model (`agents/reader.md`, Haiku) reads along in the background: after every ten of your messages, and after a commit. It gets what you and Claude said - no code, no command output - and compares it by meaning with ux.md. A new user or task shows up as noticed; the full list, with goals and problems, comes as one dialog:
 
 > **UX Advisor:** Noticed User: "Relative of a patient"  
-> Nothing to do now. I ask later whether to capture it.
+> Nothing to do now. I ask you later to confirm it.
 
 What you pick is written to ux.md, the rest does not come up again on the branch; the note taker writes it as assumptions, without asking. The reader itself changes nothing. A reading takes about half a minute in the background and counts toward your Claude usage, about 55,000 tokens, most of them the fixed start of every background agent. It is off on technical branches and with the role "None"; `/ux:focus reader off` switches it off in all projects, and `/ux:focus found` shows its list.
 

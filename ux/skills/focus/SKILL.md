@@ -105,9 +105,9 @@ The session-start context shows the focus of the current branch, or its candidat
 
 **Two lists: first the user, then the task.** The hook brings the first question with the request; `choose users` prints it at any time, and `choose tasks <UP>` the second one with the tasks of the chosen user. Ask them as they come, with AskUserQuestion when it is available. A hook saves the answers given in the dialog and brings the next question, so run no command for them; the command is for an answer in plain text, or when nothing says that it was saved:
 
-> UX Advisor: Set User: who is this for?
+> UX Advisor: Choose or Enter User: who is this for?
 >
-> UX Advisor: Set Task: what does Patient want to do?
+> UX Advisor: Choose or Enter Task: what does Patient want to do?
 
 - The best match for the request comes first. Names only, no IDs
 - The free answer names someone or something else: look for a close match in ux.md, otherwise offer to add it (same rules as the ux-inventory skill), then go on with its ID

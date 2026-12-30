@@ -32,25 +32,26 @@ export const ROLE_TITLES = { 'note-taker': 'Note Taker', advisor: 'Advisor' };
 export const speaker = (role) => `UX ${ROLE_TITLES[role]}`;
 
 // Every message starts with a verb and what it is about, so the person sees at once whether they have to do something:
-// a question in the imperative ("Capture Task") opens as a dialog, information is in the past tense ("Captured Task").
+// a question names what the person does ("Confirm Task") and opens as a dialog, information says what the skill did
+// ("Captured Task"). The two never share a verb.
 // The explanations stand at the choices. The words up to the colon also tell the hook which question was answered
 export const QUESTIONS = {
-  branch: 'Set User',
-  user: 'Set User',
-  task: 'Set Task',
+  branch: 'Choose or Enter User',
+  user: 'Choose or Enter User',
+  task: 'Choose or Enter Task',
   assumed: 'Confirm User and Task',
   newUser: 'Add or Switch User',
   newTask: 'Add or Switch Task',
   research: 'Research Task',
   role: 'Switch Role',
 };
-// What can be captured; one entry is a yes or no, several are a list to pick from
+// What can be confirmed for the records; one entry is a yes or no, several are a list to pick from
 export const KIND_NAMES = { user: 'User', task: 'Task', goal: 'Goal', 'pain point': 'Pain Point' };
-export const capture = (kind, isList) => `Capture ${KIND_NAMES[kind]}${isList ? 's' : ''}`;
+export const confirm = (kind, isList) => `${isList ? 'Select' : 'Confirm'} ${KIND_NAMES[kind]}${isList ? 's' : ''}`;
 export function questionKind(text) {
   const head = text.split(':')[0].replace(/\s*\(.*?\)/g, '').trim().toLowerCase();
-  const kind = Object.keys(KIND_NAMES).find((k) => [`capture ${k}`, `capture ${k}s`].includes(head));
-  if (kind) return head.endsWith('s') ? 'list' : 'capture';
+  const kind = Object.keys(KIND_NAMES).find((k) => [`confirm ${k}`, `select ${k}s`].includes(head));
+  if (kind) return head.endsWith('s') ? 'list' : 'entry';
   return Object.keys(QUESTIONS).find((k) => QUESTIONS[k].toLowerCase() === head);
 }
 export const BLOCKS = { before: 'Before building', after: 'After building' };
