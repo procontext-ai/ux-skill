@@ -1144,7 +1144,7 @@ function readerText({ mayAsk = true, isReply = false } = {}) {
 // An entry as the person reads it: its kind and its name
 const ENTRY_KINDS = { UP: 'User', TK: 'Task', GL: 'Goal', PP: 'Pain Point', JR: 'Journey', TO: 'Task Object' };
 const entry = (id) => `${ENTRY_KINDS[id.slice(0, 2)] ?? 'Entry'} "${items.get(id).name}"`;
-const toWrite = (list, isTold = true) => `Write these to ux.md now (ux-inventory skill: look for a close match first, evidence "user, chat ${today()}", in the language of the users):\n${list.map((f) => `- ${f.kind}: ${f.name} - ${f.evidence}${f.existing ? ` (adds to ${label(f.existing)})` : ''}`).join('\n')}\n${isTold ? '' : `Then end the answer with this block, without what they refused:\n${inform(role().role, list.map((f) => (f.existing ? `Added Detail to ${entry(f.existing)}` : `Captured ${KIND_NAMES[f.kind]}: "${f.name}"`)))}`}`;
+const toWrite = (list, isTold = true) => `Write these to ux.md now (ux-inventory skill: look for a close match first, evidence "user, chat ${today()}", in the language of the users). What adds to an entry becomes a line under it, "- user need: ..." or "- user requirement: ...":\n${list.map((f) => `- ${f.kind}: ${f.name} - ${f.evidence}${f.existing ? ` (adds to ${label(f.existing)})` : ''}`).join('\n')}\n${isTold ? '' : `Then end the answer with this block, without what they refused:\n${inform(role().role, list.map((f) => (f.existing ? `Added Detail to ${entry(f.existing)}` : `Captured ${KIND_NAMES[f.kind]}: "${f.name}"`)))}`}`;
 
 // Role reflection: does the role fit the person's recent answers, or is another one worth offering?
 function reflection() {

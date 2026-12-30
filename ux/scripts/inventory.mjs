@@ -63,7 +63,7 @@ export const inform = (role, lines, after = '') => {
   return `${text}${after ? `\n>\n> ${after}` : ''}`;
 };
 export const CAPTURED = 'Captured <User, Task, Goal or Pain Point>: "<name>"';
-export const ADDED_DETAIL = 'Added Detail to <User, Task, Goal or Pain Point> "<name>": <the fact, in a few words>';
+export const ADDED_DETAIL = 'Added Detail to <User, Task, Goal or Pain Point> "<name>": <the need or requirement, in a few words>';
 // The person may see only the dialog, so its question carries the whole request
 export const dialog = (role, head, request, choices) =>
   [`  "${speaker(role)}: ${head}: ${request}"`, ...choices.map(([label, text]) => `  - "${label}" - ${text}`)].join('\n');
@@ -72,8 +72,14 @@ export const HOW_TO_ASK =
 export const VOICE_RULES =
   'Plain words: say what an item means. Never show an ID (such as TK-1 or UP-2) to the person, neither in text nor in questions; IDs are for commands and for editing ux.md. Only when the person uses an ID or asks for it, answer with it. Give the name of a task as a name, in quotes, and never bend it into the grammar of your sentence. Short sentences, one thought each; no internal words of the skill, such as focus, scope, inventory or ux.md: what stands in ux.md is "your records", and writing to it is "capturing". Say only what the ux.md entry says; your own conclusion follows after "So". The person must see at once whether they have to do something: a question always comes as a dialog, never inside a block or in your text; everything without a question is one quote block (every line starts with ">"), one line per thing that happened: a verb in the past tense, the kind of entry, its name - such as: Captured Task: "<name>". No introduction, no reason, no thanks. The rest of the answer is Claude\'s own work: never mix the two. Reading ux.md is no step for a task list; what you found is told here.';
 
-export const NO_DECISIONS =
-  'Decisions about the business or the design - prices, plans, credits, release plans, names, layouts, how something works - are not captured as such. Capture one only if it can be written as what the user needs or must be able to do, as a user requirement: a line "- user requirement: must be able to <do or see what, in which situation>" under the task. If it cannot, leave it out without a comment.';
+// What is said about a user or a task is recorded in the forms of the UXQB (CPUX-UR, 4.1 and 5.1); "decide" is our addition
+export const NEED_FORMS = [
+  'What is said about a user, task or goal is recorded only as a user need or a user requirement, never as it was said:',
+  '  - user need: The <user> needs to know <information> | needs to have <resource> | needs to have the skill to <skill>, in order to <decide or do something>. It names neither the product nor a feature, and does not just repeat the task.',
+  '  - user requirement: With the system, the user must be able to <recognize | select | input | decide> <what> <in which situation>. It says what people do with the solution, not what the solution looks like.',
+  '  An action ("runs a report") or a wish for a solution ("wants a button") is neither: convert it into the need behind it - what must this user know, have or be skilled in, and what does it let them decide or do? It must still be true if the wish were met in a completely different way. Take the outcome from what is known about the user and the task, and add the wish it comes from: "(behind the wish for <wish>)". When several needs are equally likely and the answer matters for the work, ask which one, once. A new user, task or pain point itself is still recorded by its name.',
+  '  Prices, plans, credits and what a plan includes are never recorded; a wish about them only if a need for the work with the product stands behind it. Names, layouts and how something works only if a need or requirement can be stated.',
+].join('\n');
 
 // When the role speaks. The person sets how much it says, by choosing the role - never the model by its own judgment.
 export function speakingRules(role) {
@@ -91,7 +97,7 @@ export function speakingRules(role) {
     '- While the person is still thinking something through - ideas, comparisons, open questions: no advice in this role, only what is listed below.',
     `- ${BLOCKS.before}: before you build or change something users experience, also something small such as a name, an order or a layout, the block with whom it is for, in the answer that starts the work. Not for refactoring, tests, commits and other work users do not experience.`,
     `- Capture: when the person states something lasting about the users, their tasks, goals or problems, write it to ux.md right away (ux-inventory skill), and end the answer with this block, one line per entry:\n${inform(role, CAPTURED)}\n  or, for an entry that exists: ${ADDED_DETAIL}. Only what the person said; your own conclusion stays an offer.`,
-    `- ${NO_DECISIONS}`,
+    `- ${NEED_FORMS}`,
     detected,
   ].join('\n');
 }

@@ -12,6 +12,9 @@ const TAIL = 8e6; // bytes of the transcript
 const RETRY_AFTER = 120e3;
 const TRIES = 3;
 const KINDS = ['user', 'task', 'goal', 'pain point'];
+const FORMS = ['need', 'requirement'];
+// Another verb makes it an action or a feature: "must be able to print", "needs to export". Other languages pass unchecked
+const OTHER_VERB = /\bmust be able to (?!recogni[sz]e\b|select\b|input\b|enter\b|decide\b)|\bneeds? to (?!know\b|have\b)/i;
 const PREFIX = { user: 'UP-', task: 'TK-', goal: 'GL-', 'pain point': 'PP-' };
 
 export const isNotification = (prompt) => /<task-notification>|\[SYSTEM NOTIFICATION/.test(prompt);
@@ -102,6 +105,14 @@ export function createReader({ file, items, branch }) {
     return `UX reader: it is time to read what was said lately. The reader is the part of the UX skill that notices new users and tasks; the person has it switched on, so starting it is their standing request and needs no question. Start it in the background, next to your work: the Agent tool with subagent_type "ux:reader", description "UX reader", and as prompt exactly: Read ${input.replace(/\\/g, '/')}\nDon't wait for it, don't do its job yourself and don't mention it to the person. A script saves what it finds, and you get what there is to say.`;
   }
 
+  // A need names its user, so an ID of another user is a slip of the reader: the name counts
+  function named(id, text) {
+    const has = (it) => norm(text).includes(norm(it.name));
+    if (!id.startsWith('UP-') || has(items.get(id))) return id;
+    const others = [...items.values()].filter((it) => it.id.startsWith('UP-') && has(it));
+    return others.length === 1 ? others[0].id : id;
+  }
+
   // The reader's answer: checked, merged into the list of the branch, and only then does the reading count as done
   function finish(session, answer) {
     const data = load();
@@ -116,19 +127,24 @@ export function createReader({ file, items, branch }) {
     l.tasks = (l.tasks ?? []).filter((t) => !solved.has(t.n));
     for (const r of result.findings) {
       const kind = KINDS.includes(r?.kind) ? r.kind : null;
-      const [name, evidence] = [clean(r?.name, 90), clean(r?.evidence, 240)];
+      const [name, said, wish] = [clean(r?.name, 90), clean(r?.evidence, 240), clean(r?.wish, 80)];
+      // The person sees what a need was concluded from, and can correct the conclusion
+      const evidence = said && wish && r.form === 'need' ? `${said.replace(/\.$/, '')} (behind the wish: ${wish.replace(/\.$/, '')})` : said;
       if (!kind || !name || l.no.some((x) => norm(x) === norm(name))) continue;
       const same = [...items.values()].find((it) => it.id.startsWith(PREFIX[kind]) && norm(it.name) === norm(name))?.id;
-      const existing = same ?? (items.has(r.existing) ? r.existing : '');
+      // About a known entry only a need or a requirement counts; an action or a wish says nothing lasting
+      const isStated = kind === 'pain point' || (FORMS.includes(r.form) && !OTHER_VERB.test(said));
+      const existing = same ?? (items.has(r.existing) ? named(r.existing, said) : '');
       const old = l.found.find((f) => (r.n && f.n === Number(r.n)) || (f.kind === kind && norm(f.name) === norm(name)));
       // The new fact joins the earlier ones: small models tend to replace the whole by the latest detail
       const open = kind === 'task' && !existing.startsWith('TK-') && r.open === true;
       if (old && typeof r.open === 'boolean') { if (open) old.open = true; else delete old.open; }
-      if (old) Object.assign(old, { name, evidence: evidence && !norm(old.evidence).includes(norm(evidence)) ? joined(old.evidence, evidence) : old.evidence, ...(existing ? { existing } : {}) });
-      else if (!solved.has(Number(r.n)) || !r.n) l.found.push({ n: l.next++, kind, name, evidence, existing, ...(open ? { open } : {}), date: new Date().toISOString().slice(0, 10) });
+      if (old) Object.assign(old, { name, evidence: evidence && (isStated || !(existing || old.existing)) && !norm(old.evidence).includes(norm(evidence)) ? joined(old.evidence, evidence) : old.evidence, ...(existing ? { existing } : {}) });
+      else if ((isStated || !existing) && (!solved.has(Number(r.n)) || !r.n)) l.found.push({ n: l.next++, kind, name, evidence, existing, ...(open ? { open } : {}), date: new Date().toISOString().slice(0, 10) });
       // Tasks also stay on the list of the branch, for its coverage (coverage.mjs), when they have gone to ux.md
       const entry = kind === 'task' && l.found.find((f) => f === old || norm(f.name) === norm(name));
       const task = entry && l.tasks.find((t) => t.n === entry.n);
+      if (!entry && existing.startsWith('TK-') && !l.tasks.some((t) => t.id === existing)) l.tasks.push({ n: l.next++, name: items.get(existing).name, evidence: '', id: existing });
       if (task) Object.assign(task, { name: task.id ? task.name : entry.name, evidence: entry.evidence });
       else if (entry) l.tasks.push({ n: entry.n, name: entry.name, evidence: entry.evidence, ...(existing.startsWith('TK-') ? { id: existing } : {}) });
     }

@@ -52,7 +52,12 @@ What is clear is not asked. A new detail for something you already have in your 
 > **UX Advisor: Add or Switch User: "Front desk staff"?**  
 > Add it too · Switch to it · Neither
 
-**Decisions stay out.** Prices, plans, names, layouts or how something works say little about your users and go out of date. The skill captures a decision only if it can be written as a user requirement of a task: "must be able to see before the click what it costs".
+**Needs and requirements, not statements.** What you say about your users is recorded in one of two forms:
+
+- **User need**: The patient needs to know when the appointment will really begin, in order to use the time until then
+- **User requirement**: With the system, the user must be able to recognize how long an appointment is delayed
+
+A wish for a solution ("wants a reminder button") or an action ("prints the plan") is converted into the need behind it, and shown with the wish, so that you can correct the conclusion: "The patient needs to know when the next appointment is, in order to be there on time (behind the wish: reminder button)". Prices, plans and what a plan includes stay out: they are about buying the product, not about using it.
 
 Before something is built (`UserPromptSubmit` hook → `scripts/ux-prompt.mjs`):
 
